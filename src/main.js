@@ -232,6 +232,11 @@ async function executeSaveToJHCIS() {
     sugarText: AppState.vitals.sugar ? ('น้ำตาลในเลือด ' + AppState.vitals.sugar) : '', sugar: AppState.vitals.sugar || ''
   };
   try {
+    const __ncdsW = parseFloat(AppState.vitals && AppState.vitals.weight);
+    const __ncdsH = parseFloat(AppState.vitals && AppState.vitals.height);
+    const __ncdsCalcBmi = (__ncdsW > 0 && __ncdsH > 0) ? (__ncdsW / Math.pow(__ncdsH / 100, 2)).toFixed(1) : '';
+    payload.spo2 = payload.spo2 || (AppState.vitals && (AppState.vitals.o2 || AppState.vitals.spo2)) || '';
+    payload.bmi = payload.bmi || (AppState.vitals && AppState.vitals.bmi) || __ncdsCalcBmi;
     const r = await jhcisFetch('/jhcis-api/queue', { method: 'POST', body: JSON.stringify(payload) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     try {
@@ -702,6 +707,8 @@ function renderAdminDashboard() {
         '<div style="font-size:13px;color:#64748b;margin-top:4px;">เวลา ' + esc(it.record_time) + ' น. · อสม.: ' + esc(it.vhv_name) + '</div></div><div style="text-align:center;padding:8px 16px;border-radius:12px;background:' + (it.colorHex || '#dc2626') + '18;"><strong style="font-size:24px;color:' + (it.colorHex || '#dc2626') + ';">' + esc(it.sys_dia) + '</strong><div style="font-size:12px;font-weight:700;color:' + (it.colorHex || '#dc2626') + ';">' + esc(it.levelName || '') + '</div></div></div>'
       ).join('') : '<p style="text-align:center;color:#94a3b8;padding:30px;">ไม่มีผู้ป่วยความดันสูงเกินเกณฑ์ในวันที่เลือก</p>'
     ].join('');
+  } else if (AppState.adminTab === 'ncds') {
+    tabBody = __renderNcdsAdminTab();
   }
 
   return [
@@ -716,6 +723,7 @@ function renderAdminDashboard() {
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='vhv'?'active':'') + '" data-atab="vhv">🧑‍⚕️ ผลงาน อสม.</button>',
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='analytics'?'active':'') + '" data-atab="analytics">📈 สถิติวิจัย</button>',
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='bp'?'active':'') + '" data-atab="bp">🩸 เฝ้าระวังความดัน</button>',
+    '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='ncds'?'active':'') + '" data-atab="ncds">🩺 NCDs Dashboard</button>',
     '    </div>',
     tabBody,
     '  </div></div>',
@@ -1000,7 +1008,7 @@ document.addEventListener('click', async (e) => {
     render(); return;
   }
   if (act === 'adm-reset-media') { await resetBrandingOnConnector(); localStorage.removeItem('custom_logo'); localStorage.removeItem('custom_video'); localStorage.removeItem('custom_hosp_name'); AppState.customLogo = '/logo.png'; AppState.customVideo = '/bg-video.mp4'; AppState.customHospName = ''; alert('✅ คืนค่าโลโก้และวิดีโอเริ่มต้นในทุกเครื่องแล้ว'); render(); return; }
-  if (act === 'switch-tenant') { if (confirm('ยืนยันออกจากเซสชันสถานบริการนี้?')) { clearTenantSession(); AppState.vhvStats = []; AppState.analytics = null; AppState.bpData = []; localStorage.removeItem('custom_logo'); localStorage.removeItem('custom_video'); localStorage.removeItem('custom_hosp_name'); AppState.customLogo = '/logo.png'; AppState.customVideo = '/bg-video.mp4'; AppState.customHospName = ''; AppState.tenant = null; AppState.user = null; AppState.view = 'tenant_login'; render(); } return; }
+  if (act === 'switch-tenant') { if (confirm('ยืนยันออกจากเซสชันสถานบริการนี้?')) { clearTenantSession(); AppState.vhvStats = []; AppState.analytics = null; AppState.bpData = []; AppState.ncds = null; localStorage.removeItem('custom_logo'); localStorage.removeItem('custom_video'); localStorage.removeItem('custom_hosp_name'); AppState.customLogo = '/logo.png'; AppState.customVideo = '/bg-video.mp4'; AppState.customHospName = ''; AppState.tenant = null; AppState.user = null; AppState.view = 'tenant_login'; render(); } return; }
   if (act === 'adm-load-cloud') {
     AppState.adminPin = (document.getElementById('admCloudPin').value || '').trim();
     sessionStorage.setItem('mhs_admin_pin', AppState.adminPin);
@@ -1166,6 +1174,7 @@ document.addEventListener('click', async (e) => {
     if (el.dataset.atab === 'vhv') cloudFetch('/api/tenant/vhv-stats').then((r) => { if (r.ok && r.data.success) { AppState.vhvStats = r.data.data || []; render(); } });
     if (el.dataset.atab === 'analytics') cloudFetch('/api/tenant/analytics').then((r) => { if (r.ok && r.data.success) { AppState.analytics = r.data.data; render(); } });
     if (el.dataset.atab === 'bp') cloudFetch('/api/tenant/bp-monitor?date=' + AppState.bpDate).then((r) => { if (r.ok && r.data.success) { AppState.bpData = r.data.data || []; render(); } });
+    if (el.dataset.atab === 'ncds') __loadNcdsAdminPanel();
     return;
   }
   if (el.dataset.vhvCid) {
@@ -1363,3 +1372,224 @@ setInterval(() => {
     __runCloudBrandingSync();
   }
 }, 20000);
+
+// === [NCDS TENANT ADMIN MODULE] ===
+function __getNcdsState() {
+  if (!AppState.ncds) {
+    AppState.ncds = {
+      loading: false,
+      busy: false,
+      config: {
+        license_active: true,
+        license_message: '',
+        ncds_enabled: false,
+        ncds_campaign_id: '',
+        ncds_tambon_label: '',
+        ncds_lat: '',
+        ncds_lng: '',
+        ncds_device_id: '',
+      },
+      summary: { success: 0, pending: 0, failed: 0 },
+      cloudSummary: { success_count: 0, failed_count: 0, last_sync_at: null },
+      logs: [],
+      tambonResults: [],
+    };
+  }
+  return AppState.ncds;
+}
+
+async function __loadNcdsAdminPanel() {
+  const st = __getNcdsState();
+  const t = AppState.tenant || {};
+  if (!t.hospcode) return;
+  st.loading = true;
+  render();
+  try {
+    const [cfgRes, cloudSumRes, localRes] = await Promise.all([
+      cloudFetch('/api/tenants/' + encodeURIComponent(t.hospcode) + '/ncds-config').catch(() => ({ ok: false })),
+      cloudFetch('/api/saas/ncds/summary').catch(() => ({ ok: false })),
+      jhcisFetch('/jhcis-api/ncds/status').catch(() => ({ ok: false })),
+    ]);
+    if (cfgRes.ok && cfgRes.data && cfgRes.data.success && cfgRes.data.config) {
+      st.config = Object.assign({}, st.config, cfgRes.data.config);
+    }
+    if (cloudSumRes.ok && cloudSumRes.data && cloudSumRes.data.success && cloudSumRes.data.data) {
+      st.cloudSummary = cloudSumRes.data.data;
+    }
+    if (localRes.ok && localRes.data && localRes.data.success) {
+      st.summary = localRes.data.summary || { success: 0, pending: 0, failed: 0 };
+      st.logs = localRes.data.logs || [];
+    }
+  } finally {
+    st.loading = false;
+    if (AppState.view === 'admin' && AppState.adminTab === 'ncds') render();
+  }
+}
+
+function __renderNcdsAdminTab() {
+  const st = __getNcdsState();
+  const c = st.config || {};
+  const enabledBadge = c.ncds_enabled
+    ? '<span style="background:#dcfce7;color:#15803d;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;">✅ เปิดสิทธิ์ Add-on แล้ว</span>'
+    : '<span style="background:#fef3c7;color:#b45309;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;">🔒 ยังไม่เปิดสิทธิ์ Add-on (ติดต่อผู้ดูแลระบบ)</span>';
+
+  const rowsHtml = !st.logs.length
+    ? '<tr><td colspan="4" style="padding:20px;text-align:center;color:#94a3b8;">ยังไม่มีรายการคิวใน Local Connector</td></tr>'
+    : st.logs.map((lg) => {
+        const badge = lg.status === 'success'
+          ? '<span style="background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">สำเร็จ (' + esc(lg.http_code) + ')</span>'
+          : (lg.status === 'pending'
+            ? '<span style="background:#fef9c3;color:#a16207;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">รอส่ง</span>'
+            : '<span style="background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;" title="' + escAttr(lg.response_text || '') + '">ไม่ผ่าน (' + esc(lg.retry_count) + 'x)</span>');
+        const btn = lg.status !== 'success'
+          ? '<button type="button" data-ncds-retry-id="' + escAttr(lg.id) + '" style="padding:4px 10px;border-radius:8px;border:none;background:#0284c7;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">ส่งซ้ำ</button>'
+          : '<span style="color:#94a3b8;font-size:12px;">-</span>';
+        return '<tr style="border-top:1px solid #f1f5f9;">' +
+          '<td style="padding:8px;"><strong>' + esc(lg.patient_name || lg.cid || '-') + '</strong><div style="font-size:11.5px;color:#64748b;">SEQ ' + esc(lg.visitno || '-') + ' · ' + esc(String(lg.created_at || '').slice(0, 19).replace('T', ' ')) + '</div></td>' +
+          '<td style="padding:8px;text-align:center;font-family:monospace;">' + esc(lg.campaign_id || c.ncds_campaign_id || '-') + '</td>' +
+          '<td style="padding:8px;text-align:center;">' + badge + '</td>' +
+          '<td style="padding:8px;text-align:center;">' + btn + '</td>' +
+        '</tr>';
+      }).join('');
+
+  return [
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">',
+    '  <div><h3 style="margin:0;color:#0369a1;">🩺 เชื่อมต่อ NCDs Prevention Center Dashboard</h3><div style="font-size:12.5px;color:#64748b;margin-top:3px;">ส่งข้อมูลผ่าน Cloudflare Cloud Gateway แบบ Zero-Secret (ควบคุมสิทธิ์ตาม License รายปี)</div></div>',
+    '  <div style="display:flex;align-items:center;gap:8px;">' + enabledBadge + '<button type="button" class="ios-pill" data-ncds-act="refresh">↻ รีเฟรช</button></div>',
+    '</div>',
+
+    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;">',
+    '  <div style="background:#ecfdf5;padding:12px;border-radius:12px;text-align:center;"><div style="font-size:12px;color:#059669;font-weight:700;">ส่งสำเร็จ (เครื่องนี้ / Cloud)</div><div style="font-size:24px;font-weight:800;color:#047857;">' + (st.summary.success || 0) + ' / ' + (st.cloudSummary.success_count || 0) + '</div></div>',
+    '  <div style="background:#fefce8;padding:12px;border-radius:12px;text-align:center;"><div style="font-size:12px;color:#a16207;font-weight:700;">รอส่ง (คิวท้องถิ่น)</div><div style="font-size:24px;font-weight:800;color:#854d0e;">' + (st.summary.pending || 0) + '</div></div>',
+    '  <div style="background:#fef2f2;padding:12px;border-radius:12px;text-align:center;"><div style="font-size:12px;color:#dc2626;font-weight:700;">ไม่ผ่าน (รอ Retry)</div><div style="font-size:24px;font-weight:800;color:#b91c1c;">' + (st.summary.failed || 0) + '</div></div>',
+    '</div>',
+
+    '<div style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;margin-bottom:14px;">',
+    '  <div style="position:relative;margin-bottom:10px;">',
+    '    <label style="font-size:12.5px;font-weight:700;display:block;margin-bottom:4px;">ค้นหาตำบล (7,364 ตำบลทั่วประเทศ · เติมรหัส TA_ID และพิกัดอัตโนมัติ)</label>',
+    '    <input id="ncdsTambonSearch" placeholder="พิมพ์ชื่อตำบล อำเภอ หรือรหัส 6 หลัก เช่น ทับพริก หรือ 270607" style="width:100%;padding:9px 12px;border-radius:10px;border:1px solid #cbd5e1;box-sizing:border-box;" />',
+    '    <div id="ncdsTambonDropdown" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:50;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 10px 25px rgba(15,23,42,.12);max-height:220px;overflow-y:auto;margin-top:4px;"></div>',
+    '  </div>',
+    '  <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-bottom:10px;">',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">รหัสตำบล 6 หลัก (campaignid)</label><input id="ncdsCampaignId" maxlength="6" value="' + escAttr(c.ncds_campaign_id || '') + '" placeholder="เช่น 270607" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-family:monospace;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">ชื่อตำบล / อำเภอ / จังหวัด</label><input id="ncdsTambonLabel" value="' + escAttr(c.ncds_tambon_label || '') + '" placeholder="ต. ... อ. ... จ. ..." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '  </div>',
+    '  <div style="display:grid;grid-template-columns:1fr 1fr 1.5fr;gap:10px;margin-bottom:12px;">',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">ละติจูด (Lat)</label><input id="ncdsLat" value="' + escAttr(c.ncds_lat || '') + '" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">ลองจิจูด (Lng)</label><input id="ncdsLng" value="' + escAttr(c.ncds_lng || '') + '" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">รหัสเครื่อง (Device ID)</label><input id="ncdsDeviceId" value="' + escAttr(c.ncds_device_id || '') + '" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '  </div>',
+    '  <div style="display:flex;gap:8px;flex-wrap:wrap;">',
+    '    <button type="button" class="ios-save-btn" style="background:#10b981;" data-ncds-act="save">💾 บันทึกการตั้งค่าตำบล</button>',
+    '    <button type="button" class="ios-save-btn" style="background:#0284c7;" data-ncds-act="test">🔌 ทดสอบเชื่อมต่อ Gateway</button>',
+    '    <button type="button" class="ios-save-btn" style="background:#f59e0b;margin-left:auto;" data-ncds-act="retry-all">🔄 ส่งซ้ำคิวที่ค้างทั้งหมด</button>',
+    '  </div>',
+    '</div>',
+
+    '<div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">',
+    '  <div style="max-height:280px;overflow-y:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">',
+    '    <thead style="background:#f8fafc;position:sticky;top:0;"><tr><th style="padding:9px;text-align:left;">SEQ / ผู้ป่วย</th><th style="padding:9px;">ตำบล</th><th style="padding:9px;">สถานะ</th><th style="padding:9px;">จัดการ</th></tr></thead>',
+    '    <tbody>' + rowsHtml + '</tbody>',
+    '  </table></div>',
+    '</div>'
+  ].join('');
+}
+
+let __ncdsSearchTimer = null;
+document.addEventListener('input', (e) => {
+  if (!e.target || e.target.id !== 'ncdsTambonSearch') return;
+  const q = String(e.target.value || '').trim();
+  const dd = document.getElementById('ncdsTambonDropdown');
+  if (!dd) return;
+  if (__ncdsSearchTimer) clearTimeout(__ncdsSearchTimer);
+  if (q.length < 2) { dd.style.display = 'none'; dd.innerHTML = ''; return; }
+  __ncdsSearchTimer = setTimeout(async () => {
+    const r = await cloudFetch('/api/tambons?q=' + encodeURIComponent(q)).catch(() => ({ ok: false }));
+    const list = (r.ok && r.data && r.data.success && Array.isArray(r.data.data)) ? r.data.data : [];
+    __getNcdsState().tambonResults = list;
+    if (!list.length) {
+      dd.innerHTML = '<div style="padding:10px;color:#94a3b8;font-size:13px;">ไม่พบตำบลที่ค้นหา</div>';
+    } else {
+      dd.innerHTML = list.map((item, idx) =>
+        '<div data-ncds-tambon-idx="' + idx + '" style="padding:9px 12px;cursor:pointer;border-bottom:1px solid #f1f5f9;font-size:13px;">' +
+        '<strong style="font-family:monospace;color:#0369a1;">' + esc(item.ta_id) + '</strong> · ' +
+        esc(item.tambon_t) + ' ' + esc(item.amphoe_t) + ' ' + esc(item.changwat_t) +
+        ' <span style="font-size:11.5px;color:#64748b;">(' + esc(item.lat) + ', ' + esc(item.lng) + ')</span></div>'
+      ).join('');
+    }
+    dd.style.display = 'block';
+  }, 250);
+});
+
+document.addEventListener('click', async (e) => {
+  const tEl = e.target && e.target.closest ? e.target.closest('[data-ncds-tambon-idx],[data-ncds-act],[data-ncds-retry-id]') : null;
+  if (!tEl) return;
+
+  if (tEl.dataset.ncdsTambonIdx != null) {
+    const st = __getNcdsState();
+    const item = st.tambonResults[Number(tEl.dataset.ncdsTambonIdx)];
+    if (!item) return;
+    const label = [item.tambon_t, item.amphoe_t, item.changwat_t].filter(Boolean).join(' ').trim();
+    st.config.ncds_campaign_id = item.ta_id;
+    st.config.ncds_tambon_label = label;
+    st.config.ncds_lat = item.lat;
+    st.config.ncds_lng = item.lng;
+    if (!st.config.ncds_device_id) st.config.ncds_device_id = 'mhs-kiosk-' + item.ta_id + '-01';
+    const setVal = (id, v) => { const n = document.getElementById(id); if (n) n.value = v; };
+    setVal('ncdsCampaignId', item.ta_id);
+    setVal('ncdsTambonLabel', label);
+    setVal('ncdsLat', item.lat);
+    setVal('ncdsLng', item.lng);
+    setVal('ncdsDeviceId', st.config.ncds_device_id);
+    setVal('ncdsTambonSearch', '');
+    const dd = document.getElementById('ncdsTambonDropdown');
+    if (dd) { dd.style.display = 'none'; dd.innerHTML = ''; }
+    return;
+  }
+
+  if (tEl.dataset.ncdsRetryId != null) {
+    const id = tEl.dataset.ncdsRetryId;
+    tEl.disabled = true; tEl.textContent = 'กำลังส่ง...';
+    const r = await jhcisFetch('/jhcis-api/ncds/retry/' + encodeURIComponent(id), { method: 'POST' }).catch(() => ({ ok: false }));
+    await __loadNcdsAdminPanel();
+    alert(r.ok && r.data && r.data.success ? '✅ ส่งข้อมูลขึ้น NCDs Dashboard สำเร็จ' : '⚠️ ยังส่งไม่ผ่าน กรุณาตรวจสอบสิทธิ์ Add-on หรือรหัสตำบล');
+    return;
+  }
+
+  const act = tEl.dataset.ncdsAct;
+  const t = AppState.tenant || {};
+  if (act === 'refresh') { __loadNcdsAdminPanel(); return; }
+  if (act === 'save') {
+    const body = {
+      ncds_campaign_id: (document.getElementById('ncdsCampaignId')?.value || '').trim(),
+      ncds_tambon_label: (document.getElementById('ncdsTambonLabel')?.value || '').trim(),
+      ncds_lat: (document.getElementById('ncdsLat')?.value || '').trim(),
+      ncds_lng: (document.getElementById('ncdsLng')?.value || '').trim(),
+      ncds_device_id: (document.getElementById('ncdsDeviceId')?.value || '').trim(),
+    };
+    const r = await cloudFetch('/api/tenants/' + encodeURIComponent(t.hospcode) + '/ncds-config', { method: 'PUT', body: JSON.stringify(body) });
+    if (r.ok && r.data && r.data.success) {
+      await __loadNcdsAdminPanel();
+      alert('✅ บันทึกการตั้งค่าตำบล NCDs สำเร็จ');
+    } else {
+      alert('❌ ' + ((r.data && r.data.message) || 'บันทึกไม่สำเร็จ'));
+    }
+    return;
+  }
+  if (act === 'test') {
+    const r = await cloudFetch('/api/saas/ncds/test-connection', { method: 'POST' });
+    alert((r.ok && r.data && r.data.success ? '✅ ' : '❌ ') + ((r.data && r.data.message) || 'เชื่อมต่อไม่สำเร็จ'));
+    return;
+  }
+  if (act === 'retry-all') {
+    const r = await jhcisFetch('/jhcis-api/ncds/retry', { method: 'POST' }).catch(() => ({ ok: false }));
+    await __loadNcdsAdminPanel();
+    if (r.ok && r.data && r.data.success) {
+      alert('🔄 ส่งซ้ำเสร็จสิ้น: สำเร็จ ' + (r.data.succeeded || 0) + '/' + (r.data.attempted || 0) + ' รายการ');
+    } else {
+      alert('❌ ไม่สามารถเชื่อมต่อ Local Connector เพื่อส่งซ้ำได้');
+    }
+  }
+});
+// === [END NCDS TENANT ADMIN MODULE] ===
+
