@@ -1382,7 +1382,7 @@ function __getNcdsState() {
       config: {
         license_active: true,
         license_message: '',
-        ncds_enabled: false,
+        ncds_enabled: true,
         ncds_campaign_id: '',
         ncds_tambon_label: '',
         ncds_lat: '',
@@ -1430,8 +1430,8 @@ function __renderNcdsAdminTab() {
   const st = __getNcdsState();
   const c = st.config || {};
   const enabledBadge = c.ncds_enabled
-    ? '<span style="background:#dcfce7;color:#15803d;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;">✅ เปิดสิทธิ์ Add-on แล้ว</span>'
-    : '<span style="background:#fef3c7;color:#b45309;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;">🔒 ยังไม่เปิดสิทธิ์ Add-on (ติดต่อผู้ดูแลระบบ)</span>';
+    ? '<span style="background:#dcfce7;color:#15803d;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;">✅ ใช้งานฟรี (เปิดใช้งานอัตโนมัติ)</span>'
+    : '<span style="background:#dcfce7;color:#15803d;padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;">✅ ใช้งานฟรี (เปิดใช้งานอัตโนมัติ)</span>';
 
   const rowsHtml = !st.logs.length
     ? '<tr><td colspan="4" style="padding:20px;text-align:center;color:#94a3b8;">ยังไม่มีรายการคิวใน Local Connector</td></tr>'
