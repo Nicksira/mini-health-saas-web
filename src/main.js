@@ -238,7 +238,7 @@ async function executeSaveToJHCIS() {
     payload.spo2 = payload.spo2 || (AppState.vitals && (AppState.vitals.o2 || AppState.vitals.spo2)) || '';
     payload.bmi = payload.bmi || (AppState.vitals && AppState.vitals.bmi) || __ncdsCalcBmi;
     const r = await jhcisFetch('/jhcis-api/queue', { method: 'POST', body: JSON.stringify(payload) });
-    if (r && r.ok && r.data && r.data.success !== false) { __submitNcdsDirectFromWeb(payload, r.data.visitno || '').catch(() => {}); }
+    if (r && r.ok && r.data && r.data.success !== false) { __submitNcdsDirectFromWeb(payload, r.data.visitno || '').catch(() => {}); if (payload.serviceType === 'screening') { __recordScreeningOnline(payload, r.data.visitno || '').catch(() => {}); } }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     try {
       const _pt = AppState.patient || {};
@@ -1634,22 +1634,89 @@ document.addEventListener('click', async (e) => {
 // === [SCREENING 35+ DUPLICATE CHECK MODULE] ===
 let __screenCheckSeq = 0;
 
+function __getClientThaiFiscalYear() {
+  const th = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const y = th.getUTCFullYear();
+  const m = th.getUTCMonth() + 1;
+  if (m >= 10) {
+    return { fiscalStart: y + '-10-01', fiscalEnd: (y + 1) + '-09-30', fiscalYearBE: y + 1 + 543 };
+  }
+  return { fiscalStart: (y - 1) + '-10-01', fiscalEnd: y + '-09-30', fiscalYearBE: y + 543 };
+}
+
+function __normalizeDateYmd(raw) {
+  if (!raw) return '';
+  const s = String(raw).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    let y = parseInt(iso[1], 10);
+    if (y > 2400) y -= 543;
+    return String(y).padStart(4, '0') + '-' + iso[2] + '-' + iso[3];
+  }
+  const slash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (slash) {
+    let y = parseInt(slash[3], 10);
+    if (y > 2400) y -= 543;
+    return String(y).padStart(4, '0') + '-' + slash[2].padStart(2, '0') + '-' + slash[1].padStart(2, '0');
+  }
+  return '';
+}
+
 function __fmtThaiDateBE(ymd) {
-  if (!ymd) return "-";
+  if (!ymd) return '-';
   const m = String(ymd).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return String(ymd);
-  const months = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
+  const months = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
   let y = parseInt(m[1], 10);
   if (y < 2400) y += 543;
-  const mo = parseInt(m[2], 10);
-  const d = parseInt(m[3], 10);
-  return d + " " + (months[mo - 1] || m[2]) + " " + y;
+  return parseInt(m[3], 10) + ' ' + (months[parseInt(m[2], 10) - 1] || m[2]) + ' ' + y;
 }
 
 function __fmtCidThai(cid) {
-  const c = String(cid || "").replace(/\D/g, "");
-  if (c.length !== 13) return c || "-";
-  return c.slice(0,1) + "-" + c.slice(1,5) + "-" + c.slice(5,10) + "-" + c.slice(10,12) + "-" + c.slice(12);
+  const c = String(cid || '').replace(/\D/g, '');
+  if (c.length !== 13) return c || '-';
+  return c.slice(0,1) + '-' + c.slice(1,5) + '-' + c.slice(5,10) + '-' + c.slice(10,12) + '-' + c.slice(12);
+}
+
+async function __recordScreeningOnline(payload, visitno) {
+  const t = AppState.tenant || {};
+  const p = AppState.patient || {};
+  const cleanCid = String(payload.cid || p.cid || p.idcard || '').replace(/\D/g, '');
+  if (!t.hospcode || cleanCid.length !== 13) return;
+  const patientName = ((payload.fname || p.fname || '') + ' ' + (payload.lname || p.lname || '')).trim();
+  await cloudFetch('/api/saas/screening/record?hospcode=' + encodeURIComponent(t.hospcode), {
+    method: 'POST',
+    body: JSON.stringify({
+      hospcode: t.hospcode,
+      cid: cleanCid,
+      patientName,
+      visitno: String(visitno || ''),
+    }),
+  });
+}
+
+function __extractScreeningFromJhcisHistory(histRes, fy) {
+  const list = (histRes && histRes.ok && histRes.data && Array.isArray(histRes.data.data)) ? histRes.data.data : [];
+  const out = [];
+  for (const h of list) {
+    const dt = __normalizeDateYmd(h.visitdate || h.visit_date || h.date || h.vstdate || '');
+    if (!dt || dt < fy.fiscalStart || dt > fy.fiscalEnd) continue;
+    const symp = String(h.symptoms || h.cc || h.chief_complaint || '').toLowerCase();
+    const diagRaw = Array.isArray(h.diags)
+      ? h.diags.map((d) => (typeof d === 'string' ? d : (d.diagcode || d.icd10 || ''))).join(',')
+      : String(h.diagcode || h.diagcodes || h.icd10 || h.diag || '');
+    const diagClean = diagRaw.toUpperCase().replace(/\./g, '');
+    const isSympMatch = symp.includes('คัดกรอง') && (symp.includes('เบาหวาน') || symp.includes('ความดัน') || symp.includes('ncd'));
+    const isIcdMatch = diagClean.includes('Z131') || diagClean.includes('Z136');
+    if (isSympMatch || isIcdMatch) {
+      const seq = h.visitno || h.vn || h.seq || '';
+      out.push({
+        screen_date: dt,
+        source: 'ประวัติ JHCIS' + (seq ? ' (SEQ ' + seq + ')' : ''),
+      });
+    }
+  }
+  return out;
 }
 
 function __showDuplicateScreeningPopup(info) {
@@ -1657,35 +1724,35 @@ function __showDuplicateScreeningPopup(info) {
     '<div style="text-align:left;font-size:14px;line-height:1.65;color:#1e293b;">' +
       '<div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:12px;padding:10px 12px;margin-bottom:12px;color:#92400e;font-weight:700;">พบประวัติคัดกรองเบาหวาน-ความดันแล้วในปีงบประมาณ ' + esc(info.fiscalYearBE) + '</div>' +
       '<div style="display:grid;row-gap:6px;">' +
-        '<div><strong>ผู้รับบริการ:</strong> ' + esc(info.patientName || "-") + '</div>' +
+        '<div><strong>ผู้รับบริการ:</strong> ' + esc(info.patientName || '-') + '</div>' +
         '<div><strong>เลขบัตรประชาชน:</strong> <span style="font-family:monospace;">' + esc(__fmtCidThai(info.cid)) + '</span></div>' +
         '<div><strong>ปีงบประมาณ ' + esc(info.fiscalYearBE) + ':</strong> ' + esc(__fmtThaiDateBE(info.fiscalStart)) + ' – ' + esc(__fmtThaiDateBE(info.fiscalEnd)) + '</div>' +
         '<div><strong>คัดกรองล่าสุด:</strong> <span style="color:#dc2626;font-weight:700;">' + esc(__fmtThaiDateBE(info.lastScreenDate)) + '</span></div>' +
         '<div><strong>จำนวนครั้งในปีงบนี้:</strong> <span style="color:#b91c1c;font-weight:800;">' + esc(info.count) + ' ครั้ง</span></div>' +
-        '<div><strong>แหล่งข้อมูล:</strong> ' + esc(info.lastSource || "-") + '</div>' +
+        '<div><strong>แหล่งข้อมูล:</strong> ' + esc(info.lastSource || '-') + '</div>' +
       '</div>' +
     '</div>';
 
-  if (typeof window !== "undefined" && window.Swal && typeof window.Swal.fire === "function") {
+  if (typeof window !== 'undefined' && window.Swal && typeof window.Swal.fire === 'function') {
     return window.Swal.fire({
-      icon: "warning",
-      title: "แจ้งเตือน: เคยคัดกรอง 35 ปีแล้ว",
+      icon: 'warning',
+      title: 'แจ้งเตือน: เคยคัดกรอง 35 ปีแล้ว',
       html: htmlBody,
       showCancelButton: true,
-      confirmButtonText: "กลับไปโหมด Health Station",
-      cancelButtonText: "ยืนยันคีย์คัดกรองซ้ำ",
-      confirmButtonColor: "#10b981",
-      cancelButtonColor: "#64748b",
+      confirmButtonText: 'กลับไปโหมด Health Station',
+      cancelButtonText: 'ยืนยันคีย์คัดกรองซ้ำ',
+      confirmButtonColor: '#10b981',
+      cancelButtonColor: '#64748b',
       allowOutsideClick: false,
     }).then((res) => Boolean(res && res.isConfirmed));
   }
 
   return new Promise((resolve) => {
-    const old = document.getElementById("mhsDupScreenOverlay");
+    const old = document.getElementById('mhsDupScreenOverlay');
     if (old) old.remove();
-    const ov = document.createElement("div");
-    ov.id = "mhsDupScreenOverlay";
-    ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;";
+    const ov = document.createElement('div');
+    ov.id = 'mhsDupScreenOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;';
     ov.innerHTML =
       '<div style="width:100%;max-width:460px;background:#fff;border-radius:20px;padding:22px;box-shadow:0 20px 50px rgba(15,23,42,.25);font-family:inherit;">' +
         '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">' +
@@ -1700,53 +1767,87 @@ function __showDuplicateScreeningPopup(info) {
       '</div>';
     document.body.appendChild(ov);
     const done = (goBackHs) => { ov.remove(); resolve(goBackHs); };
-    ov.querySelector("#mhsDupBackHs").addEventListener("click", () => done(true));
-    ov.querySelector("#mhsDupForceSc").addEventListener("click", () => done(false));
+    ov.querySelector('#mhsDupBackHs').addEventListener('click', () => done(true));
+    ov.querySelector('#mhsDupForceSc').addEventListener('click', () => done(false));
   });
 }
 
 async function __handleSelectScreening(btnEl) {
   const mySeq = ++__screenCheckSeq;
   const p = AppState.patient || {};
-  const cleanCid = String(p.cid || p.idcard || "").replace(/\D/g, "");
-  if (!cleanCid || cleanCid.length < 13) {
-    AppState.serviceType = "screening";
+  const t = AppState.tenant || {};
+  const cleanCid = String(p.cid || p.idcard || '').replace(/\D/g, '');
+  if (cleanCid.length !== 13) {
+    AppState.serviceType = 'screening';
     render();
     return;
   }
 
-  if (btnEl) { btnEl.style.opacity = "0.7"; btnEl.style.pointerEvents = "none"; }
+  const fy = __getClientThaiFiscalYear();
+  if (btnEl) { btnEl.style.opacity = '0.7'; btnEl.style.pointerEvents = 'none'; }
+
   try {
-    const res = await Promise.race([
-      jhcisFetch("/jhcis-api/check-screening/" + encodeURIComponent(cleanCid)).catch(() => ({ ok: false })),
-      new Promise((resolve) => setTimeout(() => resolve({ ok: false, timeout: true }), 5000)),
+    const withTimeout = (promise, ms) => Promise.race([
+      promise.catch(() => ({ ok: false })),
+      new Promise((resolve) => setTimeout(() => resolve({ ok: false, timeout: true }), ms)),
     ]);
+
+    const [cloudRes, histRes, localRes] = await Promise.all([
+      t.hospcode
+        ? withTimeout(cloudFetch('/api/saas/screening/check/' + encodeURIComponent(cleanCid) + '?hospcode=' + encodeURIComponent(t.hospcode)), 4500)
+        : Promise.resolve({ ok: false }),
+      withTimeout(jhcisFetch('/jhcis-api/patient-history/' + encodeURIComponent(cleanCid)), 4500),
+      withTimeout(jhcisFetch('/jhcis-api/check-screening/' + encodeURIComponent(cleanCid)), 3500),
+    ]);
+
     if (mySeq !== __screenCheckSeq) return;
 
-    const data = res && res.ok && res.data ? res.data : null;
-    if (data && data.success && data.alreadyScreened) {
-      const fallbackName = ((p.fname || "") + " " + (p.lname || "")).trim();
+    const merged = [];
+    const seen = new Set();
+    const pushRec = (dt, src) => {
+      const key = (dt || '') + '|' + (src || '');
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push({ screen_date: dt, source: src });
+    };
+
+    let foundName = '';
+    if (cloudRes.ok && cloudRes.data && cloudRes.data.success && cloudRes.data.alreadyScreened) {
+      foundName = cloudRes.data.patientName || '';
+      for (const r of (cloudRes.data.records || [])) pushRec(r.screen_date, r.source || 'Cloud Online');
+    }
+    if (localRes.ok && localRes.data && localRes.data.success && localRes.data.alreadyScreened) {
+      foundName = foundName || localRes.data.patientName || '';
+      for (const r of (localRes.data.records || [])) pushRec(r.screen_date, r.source || 'JHCIS/HOSxP');
+    }
+    for (const r of __extractScreeningFromJhcisHistory(histRes, fy)) {
+      pushRec(r.screen_date, r.source);
+    }
+
+    if (merged.length > 0) {
+      merged.sort((a, b) => String(b.screen_date || '').localeCompare(String(a.screen_date || '')));
+      const fallbackName = ((p.fname || '') + ' ' + (p.lname || '')).trim();
       const goBackHs = await __showDuplicateScreeningPopup({
         cid: cleanCid,
-        patientName: data.patientName || fallbackName,
-        fiscalYearBE: data.fiscalYearBE,
-        fiscalStart: data.fiscalStart,
-        fiscalEnd: data.fiscalEnd,
-        count: data.count || 1,
-        lastScreenDate: data.lastScreenDate,
-        lastSource: data.lastSource,
+        patientName: foundName || fallbackName,
+        fiscalYearBE: fy.fiscalYearBE,
+        fiscalStart: fy.fiscalStart,
+        fiscalEnd: fy.fiscalEnd,
+        count: merged.length,
+        lastScreenDate: merged[0].screen_date,
+        lastSource: merged[0].source,
       });
       if (mySeq !== __screenCheckSeq) return;
-      AppState.serviceType = goBackHs ? "health_station" : "screening";
+      AppState.serviceType = goBackHs ? 'health_station' : 'screening';
       render();
       return;
     }
   } finally {
-    if (btnEl) { btnEl.style.opacity = ""; btnEl.style.pointerEvents = ""; }
+    if (btnEl) { btnEl.style.opacity = ''; btnEl.style.pointerEvents = ''; }
   }
 
   if (mySeq !== __screenCheckSeq) return;
-  AppState.serviceType = "screening";
+  AppState.serviceType = 'screening';
   render();
 }
 // === [END SCREENING 35+ DUPLICATE CHECK MODULE] ===
