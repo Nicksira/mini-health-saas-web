@@ -9,7 +9,7 @@ const rootEl = document.getElementById('app') || document.getElementById('root')
 let aiDebounce = null, idleTimer = null, isPollingCard = false, isHuntingBP = false, isSaving = false;
 
 function resetPatientState() {
-  AppState.patient = null; AppState.patientImage = null; AppState.activeVisitNo = null;
+  AppState.patient = null; AppState.patientImage = null; AppState.activeVisitNo = null; AppState.serviceType = 'health_station';
   AppState.vitals = { height: '', weight: '', waist: '', bmi: '', temp: '', spo2: '', sysDia: '', pulse: '', sugar: '', headCircum: '' };
   AppState.childDev = { nlevel: '3', nlevel2: '3', nlevel3: '4', growdevelop: '1' };
   AppState.sugarFasting = ''; AppState.smokeStatus = ''; AppState.smokeAmount = '1B509'; AppState.smokeWake = ''; AppState.smokeAdvice = '';
@@ -84,7 +84,7 @@ async function loadPatientByCid(cid, cardFallback) {
     const r = await jhcisFetch('/jhcis-api/patient/' + clean);
     if (r.ok && r.data && r.data.success && r.data.data) {
       resetPatientState();
-      AppState.patient = Object.assign({}, r.data.data, { cid: clean });
+      AppState.patient = Object.assign({}, r.data.data, { cid: clean }); AppState.serviceType = 'health_station';
       if (cardFallback && (cardFallback.image || cardFallback.photo)) {
         let s = String(cardFallback.image || cardFallback.photo).trim();
         if (s.indexOf('base64,') >= 0) s = s.split('base64,')[1];
@@ -119,7 +119,7 @@ async function loadQueueVisit(visitno, cid) {
     ]);
     resetPatientState();
     AppState.activeVisitNo = Number(visitno);
-    AppState.patient = (pr && pr.ok && pr.data && pr.data.data) ? Object.assign({}, pr.data.data, { cid }) : { cid, fname: '', lname: '' };
+    AppState.patient = (pr && pr.ok && pr.data && pr.data.data) ? Object.assign({}, pr.data.data, { cid }) : { cid, fname: '', lname: '' }; AppState.serviceType = 'health_station';
     if (dr.ok && dr.data && dr.data.success) {
       const v = dr.data.visit || {};
       AppState.vitals.weight = Number(v.weight) > 0 ? String(v.weight) : '';
@@ -1120,7 +1120,7 @@ document.addEventListener('click', async (e) => {
     };
     AppState.modalData = gMap[el.dataset.guide]; AppState.modal = 'guide'; speak(AppState.modalData.desc); render(); return;
   }
-  if (el.dataset.svc) { AppState.serviceType = el.dataset.svc; render(); return; }
+  if (el.dataset.svc) { if (el.dataset.svc === 'screening') { __handleSelectScreening(el); } else { __screenCheckSeq++; AppState.serviceType = el.dataset.svc; render(); } return; }
   if (el.dataset.qtab) { AppState.queueFilter = el.dataset.qtab; render(); return; }
   if (el.dataset.qvisit) { loadQueueVisit(el.dataset.qvisit, el.dataset.qcid); return; }
   if (el.dataset.stab) {
@@ -1631,4 +1631,122 @@ document.addEventListener('click', async (e) => {
   }
 });
 // === [END NCDS TENANT ADMIN MODULE] ===
+// === [SCREENING 35+ DUPLICATE CHECK MODULE] ===
+let __screenCheckSeq = 0;
 
+function __fmtThaiDateBE(ymd) {
+  if (!ymd) return "-";
+  const m = String(ymd).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(ymd);
+  const months = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
+  let y = parseInt(m[1], 10);
+  if (y < 2400) y += 543;
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  return d + " " + (months[mo - 1] || m[2]) + " " + y;
+}
+
+function __fmtCidThai(cid) {
+  const c = String(cid || "").replace(/\D/g, "");
+  if (c.length !== 13) return c || "-";
+  return c.slice(0,1) + "-" + c.slice(1,5) + "-" + c.slice(5,10) + "-" + c.slice(10,12) + "-" + c.slice(12);
+}
+
+function __showDuplicateScreeningPopup(info) {
+  const htmlBody =
+    '<div style="text-align:left;font-size:14px;line-height:1.65;color:#1e293b;">' +
+      '<div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:12px;padding:10px 12px;margin-bottom:12px;color:#92400e;font-weight:700;">พบประวัติคัดกรองเบาหวาน-ความดันแล้วในปีงบประมาณ ' + esc(info.fiscalYearBE) + '</div>' +
+      '<div style="display:grid;row-gap:6px;">' +
+        '<div><strong>ผู้รับบริการ:</strong> ' + esc(info.patientName || "-") + '</div>' +
+        '<div><strong>เลขบัตรประชาชน:</strong> <span style="font-family:monospace;">' + esc(__fmtCidThai(info.cid)) + '</span></div>' +
+        '<div><strong>ปีงบประมาณ ' + esc(info.fiscalYearBE) + ':</strong> ' + esc(__fmtThaiDateBE(info.fiscalStart)) + ' – ' + esc(__fmtThaiDateBE(info.fiscalEnd)) + '</div>' +
+        '<div><strong>คัดกรองล่าสุด:</strong> <span style="color:#dc2626;font-weight:700;">' + esc(__fmtThaiDateBE(info.lastScreenDate)) + '</span></div>' +
+        '<div><strong>จำนวนครั้งในปีงบนี้:</strong> <span style="color:#b91c1c;font-weight:800;">' + esc(info.count) + ' ครั้ง</span></div>' +
+        '<div><strong>แหล่งข้อมูล:</strong> ' + esc(info.lastSource || "-") + '</div>' +
+      '</div>' +
+    '</div>';
+
+  if (typeof window !== "undefined" && window.Swal && typeof window.Swal.fire === "function") {
+    return window.Swal.fire({
+      icon: "warning",
+      title: "แจ้งเตือน: เคยคัดกรอง 35 ปีแล้ว",
+      html: htmlBody,
+      showCancelButton: true,
+      confirmButtonText: "กลับไปโหมด Health Station",
+      cancelButtonText: "ยืนยันคีย์คัดกรองซ้ำ",
+      confirmButtonColor: "#10b981",
+      cancelButtonColor: "#64748b",
+      allowOutsideClick: false,
+    }).then((res) => Boolean(res && res.isConfirmed));
+  }
+
+  return new Promise((resolve) => {
+    const old = document.getElementById("mhsDupScreenOverlay");
+    if (old) old.remove();
+    const ov = document.createElement("div");
+    ov.id = "mhsDupScreenOverlay";
+    ov.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;";
+    ov.innerHTML =
+      '<div style="width:100%;max-width:460px;background:#fff;border-radius:20px;padding:22px;box-shadow:0 20px 50px rgba(15,23,42,.25);font-family:inherit;">' +
+        '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">' +
+          '<div style="width:42px;height:42px;border-radius:12px;background:#fef3c7;color:#d97706;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:800;">⚠️</div>' +
+          '<h3 style="margin:0;font-size:18px;color:#0f172a;">แจ้งเตือน: เคยคัดกรอง 35 ปีแล้ว</h3>' +
+        '</div>' +
+        htmlBody +
+        '<div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap;">' +
+          '<button type="button" id="mhsDupBackHs" style="flex:1;min-width:170px;padding:11px 14px;border:none;border-radius:12px;background:#10b981;color:#fff;font-size:14.5px;font-weight:700;cursor:pointer;">กลับไปโหมด Health Station</button>' +
+          '<button type="button" id="mhsDupForceSc" style="flex:1;min-width:140px;padding:11px 14px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc;color:#475569;font-size:14px;font-weight:700;cursor:pointer;">ยืนยันคีย์คัดกรองซ้ำ</button>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(ov);
+    const done = (goBackHs) => { ov.remove(); resolve(goBackHs); };
+    ov.querySelector("#mhsDupBackHs").addEventListener("click", () => done(true));
+    ov.querySelector("#mhsDupForceSc").addEventListener("click", () => done(false));
+  });
+}
+
+async function __handleSelectScreening(btnEl) {
+  const mySeq = ++__screenCheckSeq;
+  const p = AppState.patient || {};
+  const cleanCid = String(p.cid || p.idcard || "").replace(/\D/g, "");
+  if (!cleanCid || cleanCid.length < 13) {
+    AppState.serviceType = "screening";
+    render();
+    return;
+  }
+
+  if (btnEl) { btnEl.style.opacity = "0.7"; btnEl.style.pointerEvents = "none"; }
+  try {
+    const res = await Promise.race([
+      jhcisFetch("/jhcis-api/check-screening/" + encodeURIComponent(cleanCid)).catch(() => ({ ok: false })),
+      new Promise((resolve) => setTimeout(() => resolve({ ok: false, timeout: true }), 5000)),
+    ]);
+    if (mySeq !== __screenCheckSeq) return;
+
+    const data = res && res.ok && res.data ? res.data : null;
+    if (data && data.success && data.alreadyScreened) {
+      const fallbackName = ((p.fname || "") + " " + (p.lname || "")).trim();
+      const goBackHs = await __showDuplicateScreeningPopup({
+        cid: cleanCid,
+        patientName: data.patientName || fallbackName,
+        fiscalYearBE: data.fiscalYearBE,
+        fiscalStart: data.fiscalStart,
+        fiscalEnd: data.fiscalEnd,
+        count: data.count || 1,
+        lastScreenDate: data.lastScreenDate,
+        lastSource: data.lastSource,
+      });
+      if (mySeq !== __screenCheckSeq) return;
+      AppState.serviceType = goBackHs ? "health_station" : "screening";
+      render();
+      return;
+    }
+  } finally {
+    if (btnEl) { btnEl.style.opacity = ""; btnEl.style.pointerEvents = ""; }
+  }
+
+  if (mySeq !== __screenCheckSeq) return;
+  AppState.serviceType = "screening";
+  render();
+}
+// === [END SCREENING 35+ DUPLICATE CHECK MODULE] ===
