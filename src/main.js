@@ -9,7 +9,7 @@ const rootEl = document.getElementById('app') || document.getElementById('root')
 let aiDebounce = null, idleTimer = null, isPollingCard = false, isHuntingBP = false, isSaving = false;
 
 function resetPatientState() {
-  AppState.patient = null; AppState.patientImage = null; AppState.activeVisitNo = null; AppState.serviceType = 'health_station';
+  AppState.patient = null; AppState.patientImage = null; AppState.activeVisitNo = null; AppState.serviceType = 'health_station'; if (AppState.drugState) AppState.drugState.cart = {};
   AppState.vitals = { height: '', weight: '', waist: '', bmi: '', temp: '', spo2: '', sysDia: '', pulse: '', sugar: '', headCircum: '' };
   AppState.childDev = { nlevel: '3', nlevel2: '3', nlevel3: '4', growdevelop: '1' };
   AppState.sugarFasting = ''; AppState.smokeStatus = ''; AppState.smokeAmount = '1B509'; AppState.smokeWake = ''; AppState.smokeAdvice = '';
@@ -84,7 +84,7 @@ async function loadPatientByCid(cid, cardFallback) {
     const r = await jhcisFetch('/jhcis-api/patient/' + clean);
     if (r.ok && r.data && r.data.success && r.data.data) {
       resetPatientState();
-      AppState.patient = Object.assign({}, r.data.data, { cid: clean }); AppState.serviceType = 'health_station';
+      AppState.patient = Object.assign({}, r.data.data, { cid: clean }); AppState.serviceType = 'health_station'; if (AppState.drugState) AppState.drugState.cart = {};
       if (cardFallback && (cardFallback.image || cardFallback.photo)) {
         let s = String(cardFallback.image || cardFallback.photo).trim();
         if (s.indexOf('base64,') >= 0) s = s.split('base64,')[1];
@@ -119,7 +119,7 @@ async function loadQueueVisit(visitno, cid) {
     ]);
     resetPatientState();
     AppState.activeVisitNo = Number(visitno);
-    AppState.patient = (pr && pr.ok && pr.data && pr.data.data) ? Object.assign({}, pr.data.data, { cid }) : { cid, fname: '', lname: '' }; AppState.serviceType = 'health_station';
+    AppState.patient = (pr && pr.ok && pr.data && pr.data.data) ? Object.assign({}, pr.data.data, { cid }) : { cid, fname: '', lname: '' }; AppState.serviceType = 'health_station'; if (AppState.drugState) AppState.drugState.cart = {};
     if (dr.ok && dr.data && dr.data.success) {
       const v = dr.data.visit || {};
       AppState.vitals.weight = Number(v.weight) > 0 ? String(v.weight) : '';
@@ -203,6 +203,7 @@ function validateBeforeSave() {
   if (miss.length) { alert('กรุณากรอกข้อมูลสัญญาณชีพให้ครบ: ' + miss.join(' / ')); return false; }
   if (!isChild && (!AppState.smokeStatus || !AppState.alcoholStatus)) { alert('กรุณาระบุประวัติสูบบุหรี่และประวัติดื่มสุราให้ครบ'); return false; }
   if (!isChild && AppState.user && AppState.user.isStaff && !AppState.customSymptoms.trim()) { alert('กรุณาระบุอาการสำคัญ (CC) ก่อนบันทึก'); return false; }
+  if (!__validateDrugCartBeforeSave()) return false;
   return true;
 }
 
@@ -238,7 +239,7 @@ async function executeSaveToJHCIS() {
     payload.spo2 = payload.spo2 || (AppState.vitals && (AppState.vitals.o2 || AppState.vitals.spo2)) || '';
     payload.bmi = payload.bmi || (AppState.vitals && AppState.vitals.bmi) || __ncdsCalcBmi;
     const r = await jhcisFetch('/jhcis-api/queue', { method: 'POST', body: JSON.stringify(payload) });
-    if (r && r.ok && r.data && r.data.success !== false) { __submitNcdsDirectFromWeb(payload, r.data.visitno || '').catch(() => {}); if (payload.serviceType === 'screening') { __recordScreeningOnline(payload, r.data.visitno || '').catch(() => {}); } }
+    if (r && r.ok && r.data && r.data.success !== false) { __submitNcdsDirectFromWeb(payload, r.data.visitno || '').catch(() => {}); if (payload.serviceType === 'screening') { __recordScreeningOnline(payload, r.data.visitno || '').catch(() => {}); } __dispenseSelectedDrugsOnline(r.data.visitno || '').catch(() => {}); }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     try {
       const _pt = AppState.patient || {};
@@ -446,6 +447,8 @@ function renderVhvKiosk() {
       '      </div>',
       '    </div>'
     ].join(''),
+
+    __renderVhvDrugBox(),
 
     '    <div class="kiosk-card">',
     '      <div style="font-size:18px;font-weight:700;border-bottom:2px solid #eee;padding-bottom:10px;margin-bottom:14px;"><i class="fa-solid fa-stethoscope" style="color:#38bdf8;margin-right:8px;"></i>ผลการประเมินภาวะสุขภาพ</div>',
@@ -710,6 +713,8 @@ function renderAdminDashboard() {
     ].join('');
   } else if (AppState.adminTab === 'ncds') {
     tabBody = __renderNcdsAdminTab();
+  } else if (AppState.adminTab === 'drug') {
+    tabBody = __renderDrugAdminTab();
   }
 
   return [
@@ -725,6 +730,7 @@ function renderAdminDashboard() {
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='analytics'?'active':'') + '" data-atab="analytics">📈 สถิติวิจัย</button>',
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='bp'?'active':'') + '" data-atab="bp">🩸 เฝ้าระวังความดัน</button>',
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='ncds'?'active':'') + '" data-atab="ncds">🩺 NCDs Dashboard</button>',
+    '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='drug'?'active':'') + '" data-atab="drug">💊 Drug</button>',
     '    </div>',
     tabBody,
     '  </div></div>',
@@ -1176,6 +1182,7 @@ document.addEventListener('click', async (e) => {
     if (el.dataset.atab === 'analytics') cloudFetch('/api/tenant/analytics').then((r) => { if (r.ok && r.data.success) { AppState.analytics = r.data.data; render(); } });
     if (el.dataset.atab === 'bp') cloudFetch('/api/tenant/bp-monitor?date=' + AppState.bpDate).then((r) => { if (r.ok && r.data.success) { AppState.bpData = r.data.data || []; render(); } });
     if (el.dataset.atab === 'ncds') __loadNcdsAdminPanel();
+    if (el.dataset.atab === 'drug') __loadDrugAdminPanel();
     return;
   }
   if (el.dataset.vhvCid) {
@@ -1851,3 +1858,449 @@ async function __handleSelectScreening(btnEl) {
   render();
 }
 // === [END SCREENING 35+ DUPLICATE CHECK MODULE] ===
+
+// === [STANDALONE DRUG MODULE (CLOUD D1 ONLY - NO JHCIS LINK)] ===
+function __getDrugState() {
+  if (!AppState.drugState) {
+    AppState.drugState = {
+      loading: false,
+      loadedAt: 0,
+      hospcode: '',
+      drugs: [],
+      logs: [],
+      cart: {},
+      editingId: null,
+    };
+  }
+  return AppState.drugState;
+}
+
+async function __loadDrugsList(force) {
+  const st = __getDrugState();
+  const t = AppState.tenant || {};
+  if (!t.hospcode) return;
+  const fresh = st.hospcode === t.hospcode && st.loadedAt > 0 && (Date.now() - st.loadedAt < 30000);
+  if (!force && (st.loading || fresh)) return;
+
+  st.loading = true;
+  st.hospcode = t.hospcode;
+  try {
+    const r = await cloudFetch('/api/saas/drugs?hospcode=' + encodeURIComponent(t.hospcode)).catch(() => ({ ok: false }));
+    if (r.ok && r.data && r.data.success && Array.isArray(r.data.data)) {
+      st.drugs = r.data.data;
+      st.loadedAt = Date.now();
+      // ปรับยอดใน cart ให้ไม่เกินสต็อกล่าสุดและอยู่ในช่วง min-max
+      const mapById = new Map(st.drugs.map((d) => [String(d.id), d]));
+      for (const k of Object.keys(st.cart)) {
+        const d = mapById.get(k);
+        if (!d || !Number(d.is_active) || Number(d.stock_qty) < Number(d.min_dispense || 1)) {
+          delete st.cart[k];
+        } else {
+          const minD = Math.max(1, Number(d.min_dispense) || 1);
+          const maxD = Math.min(Number(d.max_dispense) || minD, Number(d.stock_qty) || 0);
+          st.cart[k] = Math.max(minD, Math.min(maxD, Number(st.cart[k]) || minD));
+        }
+      }
+    }
+  } finally {
+    st.loading = false;
+    render();
+  }
+}
+
+async function __loadDrugAdminPanel() {
+  const st = __getDrugState();
+  const t = AppState.tenant || {};
+  if (!t.hospcode) return;
+  st.loading = true;
+  st.hospcode = t.hospcode;
+  render();
+  try {
+    const [dRes, lRes] = await Promise.all([
+      cloudFetch('/api/saas/drugs?hospcode=' + encodeURIComponent(t.hospcode)).catch(() => ({ ok: false })),
+      cloudFetch('/api/saas/drugs/logs?hospcode=' + encodeURIComponent(t.hospcode)).catch(() => ({ ok: false })),
+    ]);
+    if (dRes.ok && dRes.data && dRes.data.success) {
+      st.drugs = dRes.data.data || [];
+      st.loadedAt = Date.now();
+    }
+    if (lRes.ok && lRes.data && lRes.data.success) {
+      st.logs = lRes.data.data || [];
+    }
+  } finally {
+    st.loading = false;
+    if (AppState.view === 'admin' && AppState.adminTab === 'drug') render();
+  }
+}
+
+function __validateDrugCartBeforeSave() {
+  const st = __getDrugState();
+  const keys = Object.keys(st.cart || {});
+  if (!keys.length) return true;
+  const mapById = new Map((st.drugs || []).map((d) => [String(d.id), d]));
+  for (const k of keys) {
+    const qty = Math.floor(Number(st.cart[k]) || 0);
+    if (qty <= 0) continue;
+    const d = mapById.get(k);
+    if (!d) continue;
+    const minD = Math.max(1, Number(d.min_dispense) || 1);
+    const maxD = Math.max(minD, Number(d.max_dispense) || minD);
+    const stock = Number(d.stock_qty) || 0;
+    if (qty < minD || qty > maxD) {
+      alert('ยา "' + d.drug_name + '" กำหนดจ่ายได้ ' + minD + '–' + maxD + ' ' + (d.unit || 'เม็ด') + ' ต่อครั้ง');
+      return false;
+    }
+    if (qty > stock) {
+      alert('ยา "' + d.drug_name + '" คงเหลือไม่พอจ่าย (เหลือ ' + stock + ' ' + (d.unit || 'เม็ด') + ')');
+      return false;
+    }
+  }
+  return true;
+}
+
+async function __dispenseSelectedDrugsOnline(visitno) {
+  const st = __getDrugState();
+  const t = AppState.tenant || {};
+  if (!t.hospcode) return;
+
+  const items = [];
+  for (const [k, v] of Object.entries(st.cart || {})) {
+    const qty = Math.floor(Number(v) || 0);
+    if (qty > 0) items.push({ drug_id: Number(k), qty });
+  }
+  if (!items.length) return;
+
+  const p = AppState.patient || {};
+  const u = AppState.user || {};
+  const patientName = ((p.fname || '') + ' ' + (p.lname || '')).trim();
+  const cid = String(p.cid || p.idcard || '').replace(/\D/g, '');
+  const vhvName = String(u.name || u.fullname || u.vhv_name || u.username || 'อสม.').trim();
+
+  // ล้างรายการที่เลือกทันทีเพื่อกันตัดซ้ำ
+  st.cart = {};
+
+  const r = await cloudFetch('/api/saas/drugs/dispense?hospcode=' + encodeURIComponent(t.hospcode), {
+    method: 'POST',
+    body: JSON.stringify({
+      hospcode: t.hospcode,
+      items,
+      patient_name: patientName,
+      cid,
+      vhv_name: vhvName,
+      visitno: String(visitno || ''),
+    }),
+  }).catch(() => ({ ok: false }));
+
+  if (!r.ok || !r.data || !r.data.success) {
+    alert('⚠️ บันทึกคิวเรียบร้อย แต่ตัดสต็อกยาไม่สำเร็จ: ' + ((r.data && r.data.message) || 'กรุณาตรวจสอบที่เมนู Admin → 💊 Drug'));
+  }
+  await __loadDrugsList(true);
+}
+
+function __renderVhvDrugBox() {
+  const st = __getDrugState();
+  const t = AppState.tenant || {};
+  if (t.hospcode && !st.loading && (st.hospcode !== t.hospcode || st.loadedAt === 0)) {
+    setTimeout(() => __loadDrugsList(false), 0);
+  }
+
+  const activeDrugs = (st.drugs || []).filter((d) => Number(d.is_active) === 1);
+  const selectedSummaries = [];
+
+  const listHtml = !activeDrugs.length
+    ? '<div style="padding:16px;text-align:center;color:#94a3b8;font-size:13.5px;background:#f8fafc;border-radius:12px;">' +
+      (st.loading ? 'กำลังโหลดรายการยา...' : 'ยังไม่มีรายการยา (ตั้งค่าเพิ่มรายการยาได้ที่เมนู Admin → 💊 Drug)') +
+      '</div>'
+    : activeDrugs.map((d) => {
+        const idKey = String(d.id);
+        const stock = Number(d.stock_qty) || 0;
+        const minD = Math.max(1, Number(d.min_dispense) || 1);
+        const maxAllowed = Math.min(Math.max(minD, Number(d.max_dispense) || minD), stock);
+        const outOfStock = stock < minD;
+        const isChecked = !outOfStock && st.cart[idKey] != null;
+        const qty = isChecked ? Number(st.cart[idKey]) : minD;
+        if (isChecked) selectedSummaries.push(d.drug_name + ' (' + qty + ' ' + (d.unit || 'เม็ด') + ')');
+
+        const stockColor = outOfStock ? '#dc2626' : (stock <= minD * 3 ? '#d97706' : '#059669');
+        const stockBg = outOfStock ? '#fee2e2' : (stock <= minD * 3 ? '#fef3c7' : '#dcfce7');
+
+        return [
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;border:1.5px solid ' + (isChecked ? '#10b981' : '#e2e8f0') + ';background:' + (isChecked ? '#ecfdf5' : (outOfStock ? '#f8fafc' : '#fff')) + ';opacity:' + (outOfStock ? '0.65' : '1') + ';">',
+          '  <label style="display:flex;align-items:center;gap:10px;cursor:' + (outOfStock ? 'not-allowed' : 'pointer') + ';flex:1;min-width:200px;">',
+          '    <input type="checkbox" data-drug-toggle="' + escAttr(idKey) + '" ' + (isChecked ? 'checked' : '') + ' ' + (outOfStock ? 'disabled' : '') + ' style="width:20px;height:20px;accent-color:#10b981;cursor:pointer;" />',
+          '    <div>',
+          '      <div style="font-weight:700;color:#0f172a;font-size:15px;">' + esc(d.drug_name) + '</div>',
+          '      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px;font-size:12px;">',
+          '        <span style="background:' + stockBg + ';color:' + stockColor + ';padding:2px 8px;border-radius:999px;font-weight:700;">' + (outOfStock ? 'หมดสต็อก' : ('คงเหลือ ' + stock + ' ' + esc(d.unit || 'เม็ด'))) + '</span>',
+          '        <span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:999px;font-weight:600;">จ่ายได้ ' + minD + '–' + (Number(d.max_dispense) || minD) + ' ' + esc(d.unit || 'เม็ด') + '</span>',
+          (d.note ? '        <span style="color:#64748b;">· ' + esc(d.note) + '</span>' : ''),
+          '      </div>',
+          '    </div>',
+          '  </label>',
+          (isChecked
+            ? '<div style="display:flex;align-items:center;gap:6px;">' +
+              '  <button type="button" data-drug-step="' + escAttr(idKey) + '" data-delta="-1" style="width:34px;height:34px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;font-size:18px;font-weight:800;cursor:pointer;color:#0f172a;">−</button>' +
+              '  <input type="number" data-drug-qty="' + escAttr(idKey) + '" min="' + minD + '" max="' + maxAllowed + '" value="' + qty + '" style="width:64px;height:34px;text-align:center;border-radius:9px;border:1.5px solid #10b981;font-weight:800;font-size:15px;color:#047857;background:#fff;" />' +
+              '  <button type="button" data-drug-step="' + escAttr(idKey) + '" data-delta="1" style="width:34px;height:34px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;font-size:18px;font-weight:800;cursor:pointer;color:#0f172a;">+</button>' +
+              '  <span style="font-size:13px;font-weight:700;color:#475569;min-width:34px;">' + esc(d.unit || 'เม็ด') + '</span>' +
+              '</div>'
+            : ''),
+          '</div>',
+        ].join('');
+      }).join('');
+
+  return [
+    '    <div class="kiosk-card">',
+    '      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:2px solid #eee;padding-bottom:10px;margin-bottom:12px;">',
+    '        <div style="font-size:18px;font-weight:700;color:#0f172a;"><i class="fa-solid fa-pills" style="color:#10b981;margin-right:8px;"></i>จ่ายยา (Drug)</div>',
+    '        <div style="display:flex;align-items:center;gap:8px;">',
+    '          <span style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;">ตัดสต็อกอิสระ · ไม่ลง JHCIS</span>',
+    '          <button type="button" data-drug-act="refresh-vhv" style="padding:4px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;font-size:12px;font-weight:700;cursor:pointer;color:#334155;">↻ รีเฟรช</button>',
+    '        </div>',
+    '      </div>',
+    '      <div style="display:flex;flex-direction:column;gap:8px;">' + listHtml + '</div>',
+    (selectedSummaries.length
+      ? '      <div style="margin-top:12px;padding:10px 14px;border-radius:10px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:13.5px;color:#065f46;font-weight:600;">✅ เลือกจ่ายยา ' + selectedSummaries.length + ' รายการ: ' + esc(selectedSummaries.join(', ')) + ' <span style="font-weight:400;color:#047857;">(ระบบจะตัดสต็อกอัตโนมัติเมื่อกดบันทึกข้อมูลด้านล่าง)</span></div>'
+      : ''),
+    '    </div>',
+  ].join('');
+}
+
+function __renderDrugAdminTab() {
+  const st = __getDrugState();
+  const drugs = st.drugs || [];
+  const logs = st.logs || [];
+  const editing = st.editingId != null ? drugs.find((d) => Number(d.id) === Number(st.editingId)) : null;
+
+  const totalItems = drugs.length;
+  const totalStock = drugs.reduce((s, d) => s + (Number(d.stock_qty) || 0), 0);
+  const lowCount = drugs.filter((d) => Number(d.stock_qty) <= Number(d.min_dispense || 1) * 3).length;
+
+  const drugRows = !drugs.length
+    ? '<tr><td colspan="5" style="padding:22px;text-align:center;color:#94a3b8;">ยังไม่มีรายการยา กรุณาเพิ่มรายการยาด้านบน</td></tr>'
+    : drugs.map((d) => {
+        const stock = Number(d.stock_qty) || 0;
+        const minD = Number(d.min_dispense) || 1;
+        const maxD = Number(d.max_dispense) || minD;
+        const active = Number(d.is_active) === 1;
+        const stColor = stock < minD ? '#dc2626' : (stock <= minD * 3 ? '#d97706' : '#059669');
+        return '<tr style="border-top:1px solid #f1f5f9;' + (active ? '' : 'opacity:0.55;') + '">' +
+          '<td style="padding:10px;"><strong>' + esc(d.drug_name) + '</strong>' + (d.note ? '<div style="font-size:12px;color:#64748b;">' + esc(d.note) + '</div>' : '') + '</td>' +
+          '<td style="padding:10px;text-align:center;"><strong style="font-size:16px;color:' + stColor + ';">' + stock + '</strong> <span style="font-size:12px;color:#64748b;">' + esc(d.unit || 'เม็ด') + '</span></td>' +
+          '<td style="padding:10px;text-align:center;font-weight:700;color:#334155;">' + minD + ' – ' + maxD + ' ' + esc(d.unit || 'เม็ด') + '</td>' +
+          '<td style="padding:10px;text-align:center;"><button type="button" data-drug-active="' + escAttr(d.id) + '" style="padding:3px 10px;border-radius:999px;border:none;font-size:12px;font-weight:700;cursor:pointer;background:' + (active ? '#dcfce7;color:#15803d;' : '#e2e8f0;color:#475569;') + '">' + (active ? 'เปิดจ่าย' : 'ปิดไว้') + '</button></td>' +
+          '<td style="padding:10px;text-align:center;white-space:nowrap;">' +
+            '<button type="button" data-drug-restock="' + escAttr(d.id) + '" style="padding:5px 9px;border-radius:8px;border:none;background:#10b981;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:4px;">+เติม</button>' +
+            '<button type="button" data-drug-edit="' + escAttr(d.id) + '" style="padding:5px 9px;border-radius:8px;border:none;background:#0284c7;color:#fff;font-size:12px;font-weight:700;cursor:pointer;margin-right:4px;">แก้</button>' +
+            '<button type="button" data-drug-del="' + escAttr(d.id) + '" style="padding:5px 9px;border-radius:8px;border:none;background:#ef4444;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">ลบ</button>' +
+          '</td>' +
+        '</tr>';
+      }).join('');
+
+  const logRows = !logs.length
+    ? '<tr><td colspan="4" style="padding:18px;text-align:center;color:#94a3b8;">ยังไม่มีประวัติการจ่ายยาหรือเติมสต็อก</td></tr>'
+    : logs.map((lg) => {
+        const isDisp = lg.action === 'dispense';
+        const q = Number(lg.qty_change) || 0;
+        return '<tr style="border-top:1px solid #f1f5f9;">' +
+          '<td style="padding:8px;font-size:12px;color:#475569;">' + esc(String(lg.created_at || '').slice(0, 19).replace('T', ' ')) + '</td>' +
+          '<td style="padding:8px;"><strong>' + esc(lg.drug_name) + '</strong><div style="font-size:11.5px;color:#64748b;">' + esc(lg.note || '') + '</div></td>' +
+          '<td style="padding:8px;text-align:center;"><span style="padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:' + (isDisp ? '#fee2e2;color:#b91c1c;' : '#dcfce7;color:#15803d;') + '">' + (q > 0 ? '+' + q : q) + ' ' + esc(lg.unit || '') + '</span><div style="font-size:11px;color:#64748b;margin-top:2px;">' + esc(lg.stock_before) + ' → ' + esc(lg.stock_after) + '</div></td>' +
+          '<td style="padding:8px;font-size:12px;">' + (lg.patient_name ? '<div>ผู้รับ: <strong>' + esc(lg.patient_name) + '</strong></div>' : '') + '<div style="color:#64748b;">โดย: ' + esc(lg.vhv_name || '-') + '</div></td>' +
+        '</tr>';
+      }).join('');
+
+  return [
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">',
+    '  <div><h3 style="margin:0;color:#059669;">💊 คลังยาและการจ่ายยา (Drug)</h3><div style="font-size:12.5px;color:#64748b;margin-top:3px;">จัดการรายการยา สต็อก และเกณฑ์จ่าย Min–Max แยกอิสระบน Cloud (ไม่เชื่อมต่อฐาน JHCIS)</div></div>',
+    '  <div style="display:flex;align-items:center;gap:8px;"><span style="background:#dcfce7;color:#15803d;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;">🔒 แยกอิสระจาก JHCIS</span><button type="button" class="ios-pill" data-drug-act="refresh-admin">↻ รีเฟรช</button></div>',
+    '</div>',
+
+    '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;">',
+    '  <div style="background:#eff6ff;padding:12px;border-radius:12px;text-align:center;"><div style="font-size:12px;color:#2563eb;font-weight:700;">รายการยาทั้งหมด</div><div style="font-size:24px;font-weight:800;color:#1d4ed8;">' + totalItems + '</div></div>',
+    '  <div style="background:#ecfdf5;padding:12px;border-radius:12px;text-align:center;"><div style="font-size:12px;color:#059669;font-weight:700;">จำนวนสต็อกรวม</div><div style="font-size:24px;font-weight:800;color:#047857;">' + totalStock + '</div></div>',
+    '  <div style="background:#fef2f2;padding:12px;border-radius:12px;text-align:center;"><div style="font-size:12px;color:#dc2626;font-weight:700;">ใกล้หมด / หมดสต็อก</div><div style="font-size:24px;font-weight:800;color:#b91c1c;">' + lowCount + '</div></div>',
+    '</div>',
+
+    '<div style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;margin-bottom:14px;">',
+    '  <div style="font-weight:700;color:#0f172a;margin-bottom:10px;">' + (editing ? '✏️ แก้ไขรายการยา: ' + esc(editing.drug_name) : '➕ เพิ่มรายการยาใหม่') + '</div>',
+    '  <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px;margin-bottom:10px;">',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">ชื่อยา *</label><input id="drugFormName" value="' + escAttr(editing ? editing.drug_name : '') + '" placeholder="เช่น พาราเซตามอล 500 มก." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">หน่วยนับ</label><input id="drugFormUnit" value="' + escAttr(editing ? editing.unit : 'เม็ด') + '" placeholder="เม็ด / แผง / ซอง / ขวด" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '  </div>',
+    '  <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1.6fr;gap:10px;margin-bottom:12px;">',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">จำนวนสต็อก</label><input id="drugFormStock" type="number" min="0" value="' + escAttr(editing ? editing.stock_qty : '100') + '" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">จ่ายขั้นต่ำ (Min)</label><input id="drugFormMin" type="number" min="1" value="' + escAttr(editing ? editing.min_dispense : '1') + '" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">จ่ายสูงสุด (Max)</label><input id="drugFormMax" type="number" min="1" value="' + escAttr(editing ? editing.max_dispense : '10') + '" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '    <div><label style="font-size:12px;font-weight:700;display:block;margin-bottom:3px;">หมายเหตุ / วิธีใช้ (ไม่บังคับ)</label><input id="drugFormNote" value="' + escAttr(editing ? (editing.note || '') : '') + '" placeholder="เช่น ครั้งละ 1 เม็ด ทุก 4-6 ชม." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>',
+    '  </div>',
+    '  <div style="display:flex;gap:8px;flex-wrap:wrap;">',
+    '    <button type="button" class="ios-save-btn" style="background:#10b981;" data-drug-act="save-form">' + (editing ? '💾 บันทึกการแก้ไข' : '➕ เพิ่มรายการยา') + '</button>',
+    (editing ? '    <button type="button" class="ios-save-btn" style="background:#64748b;" data-drug-act="cancel-edit">ยกเลิก</button>' : ''),
+    '  </div>',
+    '</div>',
+
+    '<div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:14px;">',
+    '  <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13.5px;">',
+    '    <thead style="background:#f8fafc;"><tr><th style="padding:9px;text-align:left;">รายการยา</th><th style="padding:9px;">คงเหลือ</th><th style="padding:9px;">จ่ายต่อครั้ง (Min–Max)</th><th style="padding:9px;">สถานะ</th><th style="padding:9px;">จัดการ</th></tr></thead>',
+    '    <tbody>' + drugRows + '</tbody>',
+    '  </table></div>',
+    '</div>',
+
+    '<div style="font-weight:700;color:#334155;margin-bottom:8px;">📋 ประวัติการตัดสต็อก / เติมสต็อกล่าสุด</div>',
+    '<div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">',
+    '  <div style="max-height:260px;overflow-y:auto;"><table style="width:100%;border-collapse:collapse;font-size:13px;">',
+    '    <thead style="background:#f8fafc;position:sticky;top:0;"><tr><th style="padding:9px;text-align:left;">เวลา</th><th style="padding:9px;text-align:left;">รายการยา</th><th style="padding:9px;">เปลี่ยนแปลง</th><th style="padding:9px;text-align:left;">ผู้รับ / ผู้ดำเนินการ</th></tr></thead>',
+    '    <tbody>' + logRows + '</tbody>',
+    '  </table></div>',
+    '</div>',
+  ].join('');
+}
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (!el || !el.dataset) return;
+  const st = __getDrugState();
+
+  if (el.dataset.drugToggle != null) {
+    const idKey = String(el.dataset.drugToggle);
+    const d = (st.drugs || []).find((x) => String(x.id) === idKey);
+    if (!d) return;
+    if (el.checked) {
+      const minD = Math.max(1, Number(d.min_dispense) || 1);
+      if (Number(d.stock_qty) < minD) {
+        el.checked = false;
+        alert('ยา "' + d.drug_name + '" หมดสต็อก');
+        return;
+      }
+      st.cart[idKey] = minD;
+    } else {
+      delete st.cart[idKey];
+    }
+    render();
+    return;
+  }
+
+  if (el.dataset.drugQty != null) {
+    const idKey = String(el.dataset.drugQty);
+    const d = (st.drugs || []).find((x) => String(x.id) === idKey);
+    if (!d) return;
+    const minD = Math.max(1, Number(d.min_dispense) || 1);
+    const maxAllowed = Math.min(Math.max(minD, Number(d.max_dispense) || minD), Number(d.stock_qty) || 0);
+    let val = Math.floor(Number(el.value) || minD);
+    if (val < minD) val = minD;
+    if (val > maxAllowed) val = maxAllowed;
+    st.cart[idKey] = val;
+    render();
+  }
+});
+
+document.addEventListener('click', async (e) => {
+  const el = e.target && e.target.closest
+    ? e.target.closest('[data-drug-act],[data-drug-step],[data-drug-edit],[data-drug-restock],[data-drug-del],[data-drug-active]')
+    : null;
+  if (!el) return;
+  const st = __getDrugState();
+  const t = AppState.tenant || {};
+  const u = AppState.user || {};
+  const staffName = String(u.name || u.fullname || u.username || 'Admin').trim();
+
+  if (el.dataset.drugStep != null) {
+    const idKey = String(el.dataset.drugStep);
+    const delta = Number(el.dataset.delta) || 0;
+    const d = (st.drugs || []).find((x) => String(x.id) === idKey);
+    if (!d) return;
+    const minD = Math.max(1, Number(d.min_dispense) || 1);
+    const maxAllowed = Math.min(Math.max(minD, Number(d.max_dispense) || minD), Number(d.stock_qty) || 0);
+    const cur = Number(st.cart[idKey]) || minD;
+    st.cart[idKey] = Math.max(minD, Math.min(maxAllowed, cur + delta));
+    render();
+    return;
+  }
+
+  if (el.dataset.drugEdit != null) {
+    st.editingId = Number(el.dataset.drugEdit);
+    render();
+    const inp = document.getElementById('drugFormName');
+    if (inp) { inp.focus(); inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    return;
+  }
+
+  if (el.dataset.drugRestock != null) {
+    const id = Number(el.dataset.drugRestock);
+    const d = (st.drugs || []).find((x) => Number(x.id) === id);
+    const raw = prompt('เติมสต็อกยา "' + (d ? d.drug_name : '') + '" เพิ่มกี่ ' + (d ? (d.unit || 'เม็ด') : 'หน่วย') + ' ?\n(ใส่ตัวเลขติดลบเพื่อลดสต็อก)', '100');
+    if (raw === null) return;
+    const delta = Math.floor(Number(raw));
+    if (!delta) return alert('กรุณาระบุตัวเลขที่ไม่ใช่ 0');
+    const r = await cloudFetch('/api/saas/drugs/' + id + '/restock?hospcode=' + encodeURIComponent(t.hospcode || ''), {
+      method: 'POST',
+      body: JSON.stringify({ hospcode: t.hospcode, delta, staff_name: staffName }),
+    });
+    if (r.ok && r.data && r.data.success) {
+      await __loadDrugAdminPanel();
+    } else {
+      alert('❌ ' + ((r.data && r.data.message) || 'ปรับสต็อกไม่สำเร็จ'));
+    }
+    return;
+  }
+
+  if (el.dataset.drugActive != null) {
+    const id = Number(el.dataset.drugActive);
+    const d = (st.drugs || []).find((x) => Number(x.id) === id);
+    if (!d) return;
+    const r = await cloudFetch('/api/saas/drugs/' + id + '?hospcode=' + encodeURIComponent(t.hospcode || ''), {
+      method: 'PUT',
+      body: JSON.stringify({ hospcode: t.hospcode, is_active: Number(d.is_active) === 1 ? 0 : 1, staff_name: staffName }),
+    });
+    if (r.ok && r.data && r.data.success) await __loadDrugAdminPanel();
+    return;
+  }
+
+  if (el.dataset.drugDel != null) {
+    const id = Number(el.dataset.drugDel);
+    const d = (st.drugs || []).find((x) => Number(x.id) === id);
+    if (!confirm('ยืนยันลบรายการยา "' + (d ? d.drug_name : id) + '" ใช่หรือไม่?')) return;
+    const r = await cloudFetch('/api/saas/drugs/' + id + '?hospcode=' + encodeURIComponent(t.hospcode || ''), { method: 'DELETE' });
+    if (r.ok && r.data && r.data.success) {
+      if (st.editingId === id) st.editingId = null;
+      await __loadDrugAdminPanel();
+    } else {
+      alert('❌ ' + ((r.data && r.data.message) || 'ลบไม่สำเร็จ'));
+    }
+    return;
+  }
+
+  const act = el.dataset.drugAct;
+  if (act === 'refresh-admin') { __loadDrugAdminPanel(); return; }
+  if (act === 'refresh-vhv') { __loadDrugsList(true); return; }
+  if (act === 'cancel-edit') { st.editingId = null; render(); return; }
+  if (act === 'save-form') {
+    const drug_name = (document.getElementById('drugFormName')?.value || '').trim();
+    const unit = (document.getElementById('drugFormUnit')?.value || 'เม็ด').trim() || 'เม็ด';
+    const stock_qty = Math.max(0, Math.floor(Number(document.getElementById('drugFormStock')?.value) || 0));
+    const min_dispense = Math.max(1, Math.floor(Number(document.getElementById('drugFormMin')?.value) || 1));
+    const max_dispense = Math.max(1, Math.floor(Number(document.getElementById('drugFormMax')?.value) || min_dispense));
+    const note = (document.getElementById('drugFormNote')?.value || '').trim();
+
+    if (!drug_name) return alert('กรุณาระบุชื่อยา');
+    if (max_dispense < min_dispense) return alert('จำนวนจ่ายสูงสุด (Max) ต้องมากกว่าหรือเท่ากับขั้นต่ำ (Min)');
+
+    const isEdit = st.editingId != null;
+    const url = isEdit
+      ? '/api/saas/drugs/' + st.editingId + '?hospcode=' + encodeURIComponent(t.hospcode || '')
+      : '/api/saas/drugs?hospcode=' + encodeURIComponent(t.hospcode || '');
+    const r = await cloudFetch(url, {
+      method: isEdit ? 'PUT' : 'POST',
+      body: JSON.stringify({ hospcode: t.hospcode, drug_name, unit, stock_qty, min_dispense, max_dispense, note, staff_name: staffName }),
+    });
+    if (r.ok && r.data && r.data.success) {
+      st.editingId = null;
+      await __loadDrugAdminPanel();
+      alert('✅ ' + (isEdit ? 'แก้ไขรายการยาเรียบร้อย' : 'เพิ่มรายการยาสำเร็จ'));
+    } else {
+      alert('❌ ' + ((r.data && r.data.message) || 'บันทึกไม่สำเร็จ'));
+    }
+  }
+});
+// === [END STANDALONE DRUG MODULE] ===
