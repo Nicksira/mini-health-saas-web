@@ -2310,40 +2310,59 @@ document.addEventListener('click', async (e) => {
 // === [END STANDALONE DRUG MODULE] ===
 
 // === [TARGET 35+ VILLAGE & HBPM RECALL ADMIN MODULE] ===
+function __getT35ActiveHospcode() {
+  return String(
+    (AppState.tenant && AppState.tenant.hospcode) ||
+    (AppState.currentTenant && AppState.currentTenant.hospcode) ||
+    AppState.hospcode ||
+    AppState.selectedHospcode ||
+    (AppState.user && AppState.user.hospcode) ||
+    ''
+  ).trim();
+}
+
+function __createEmptyTarget35State(hospcode) {
+  return {
+    hospcode: hospcode || '',
+    loaded: false,
+    subTab: 'target',
+    excludeChronic: true,
+    loading: false,
+    errorMsg: '',
+    hisType: 'JHCIS',
+    fiscalYearBE: null,
+    fiscalStart: '',
+    fiscalEnd: '',
+    summary: { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 },
+    villages: [],
+    villageFilter: 'ALL',
+    riskFilter: 'all',
+    selectedVillage: null,
+    loadingVillage: false,
+    residents: [],
+    screenFilter: 'unscreened',
+    residentRiskFilter: 'all',
+    searchText: '',
+    recallDays: 60,
+    recallLoading: false,
+    recallError: '',
+    recallSummary: { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 },
+    recallVillages: [],
+    recallItems: [],
+    recallVillageFilter: 'ALL',
+    recallRiskFilter: 'all',
+    recallStatusFilter: 'all',
+    recallSearch: '',
+    editingRecallKey: null,
+  };
+}
+
 function __getTarget35State() {
-  if (!AppState.target35) {
-    AppState.target35 = {
-      subTab: 'target', // 'target' | 'recall'
-      excludeChronic: true,
-      loading: false,
-      errorMsg: '',
-      hisType: 'JHCIS',
-      fiscalYearBE: null,
-      fiscalStart: '',
-      fiscalEnd: '',
-      summary: { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 },
-      villages: [],
-      villageFilter: 'ALL',
-      riskFilter: 'all', // 'all' | 'high' | 'medium' | 'low'
-      selectedVillage: null,
-      loadingVillage: false,
-      residents: [],
-      screenFilter: 'unscreened', // 'unscreened' | 'screened' | 'all'
-      residentRiskFilter: 'all', // 'all' | 'elderly' | 'adult' | 'chronic'
-      searchText: '',
-      // HBPM Recall sub-tab
-      recallDays: 60,
-      recallLoading: false,
-      recallError: '',
-      recallSummary: { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 },
-      recallVillages: [],
-      recallItems: [],
-      recallVillageFilter: 'ALL',
-      recallRiskFilter: 'all', // 'all' | 'critical' | 'high'
-      recallStatusFilter: 'all', // 'all' | 'overdue' | 'pending' | 'done'
-      recallSearch: '',
-      editingRecallKey: null,
-    };
+  const curHosp = __getT35ActiveHospcode();
+  if (!AppState.target35 || (curHosp && AppState.target35.hospcode && AppState.target35.hospcode !== curHosp)) {
+    AppState.target35 = __createEmptyTarget35State(curHosp);
+  } else if (curHosp && !AppState.target35.hospcode) {
+    AppState.target35.hospcode = curHosp;
   }
   return AppState.target35;
 }
@@ -2366,11 +2385,15 @@ function __t35FmtDateBE(iso) {
 
 async function __loadTarget35Summary() {
   const st = __getTarget35State();
+  const reqHosp = __getT35ActiveHospcode();
+  st.hospcode = reqHosp;
+  st.loaded = true;
   st.loading = true;
   st.errorMsg = '';
   render();
   try {
     const r = await jhcisFetch('/jhcis-api/target-35/summary?excludeChronic=' + (st.excludeChronic ? '1' : '0'));
+    if (__getT35ActiveHospcode() !== reqHosp) return;
     if (r.ok && r.data && r.data.success) {
       st.hisType = r.data.hisType || 'JHCIS';
       st.fiscalYearBE = r.data.fiscalYearBE || null;
@@ -2378,16 +2401,27 @@ async function __loadTarget35Summary() {
       st.fiscalEnd = r.data.fiscalEnd || '';
       st.summary = r.data.summary || { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 };
       st.villages = r.data.villages || [];
-    } else if (r.status === 404) {
-      st.errorMsg = 'Local Connector เครื่องนี้ยังเป็นเวอร์ชันเก่า (ยังไม่รองรับ /target-35) กรุณารออัปเดต OTA 30 วินาที หรือกด "เช็กอัปเดตทันที" ที่ http://127.0.0.1:4999';
     } else {
-      st.errorMsg = (r.data && r.data.message) || ('โหลดข้อมูลไม่สำเร็จ (HTTP ' + (r.status || 'ERR') + ')');
+      st.summary = { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 };
+      st.villages = [];
+      st.selectedVillage = null;
+      st.residents = [];
+      st.errorMsg = r.status === 404
+        ? 'Local Connector เครื่องนี้ยังเป็นเวอร์ชันเก่า (ยังไม่รองรับ /target-35) กรุณารออัปเดต OTA 30 วินาที หรือกด "เช็กอัปเดตทันที" ที่ http://127.0.0.1:4999'
+        : ((r.data && r.data.message) || ('โหลดข้อมูลไม่สำเร็จ (HTTP ' + (r.status || 'ERR') + ')'));
     }
   } catch (err) {
+    if (__getT35ActiveHospcode() !== reqHosp) return;
+    st.summary = { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 };
+    st.villages = [];
+    st.selectedVillage = null;
+    st.residents = [];
     st.errorMsg = (err && err.message) || 'ไม่สามารถเชื่อมต่อ Local Connector ได้';
   } finally {
-    st.loading = false;
-    if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+    if (__getT35ActiveHospcode() === reqHosp) {
+      st.loading = false;
+      if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+    }
   }
 }
 
@@ -2420,25 +2454,38 @@ async function __openTarget35Village(villageObj) {
 
 async function __loadRecallList() {
   const st = __getTarget35State();
+  const reqHosp = __getT35ActiveHospcode();
+  st.hospcode = reqHosp;
+  st.loaded = true;
   st.recallLoading = true;
   st.recallError = '';
   render();
   try {
     const r = await jhcisFetch('/jhcis-api/recall/list?days=' + encodeURIComponent(st.recallDays));
+    if (__getT35ActiveHospcode() !== reqHosp) return;
     if (r.ok && r.data && r.data.success) {
       st.recallSummary = r.data.summary || { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 };
       st.recallVillages = r.data.villages || [];
       st.recallItems = r.data.items || [];
-    } else if (r.status === 404) {
-      st.recallError = 'Local Connector ยังเป็นเวอร์ชันเก่า กรุณาอัปเดต OTA ก่อนใช้งานโหมดติดตามความดัน (HBPM)';
     } else {
-      st.recallError = (r.data && r.data.message) || 'โหลดรายการติดตามไม่สำเร็จ';
+      st.recallSummary = { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 };
+      st.recallVillages = [];
+      st.recallItems = [];
+      st.recallError = r.status === 404
+        ? 'Local Connector ยังเป็นเวอร์ชันเก่า กรุณาอัปเดต OTA ก่อนใช้งานโหมดติดตามความดัน (HBPM)'
+        : ((r.data && r.data.message) || 'โหลดรายการติดตามไม่สำเร็จ');
     }
   } catch (err) {
+    if (__getT35ActiveHospcode() !== reqHosp) return;
+    st.recallSummary = { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 };
+    st.recallVillages = [];
+    st.recallItems = [];
     st.recallError = (err && err.message) || 'เชื่อมต่อ Local Connector ไม่สำเร็จ';
   } finally {
-    st.recallLoading = false;
-    if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+    if (__getT35ActiveHospcode() === reqHosp) {
+      st.recallLoading = false;
+      if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+    }
   }
 }
 
@@ -2689,6 +2736,10 @@ function __renderRecallSubTab(st) {
 
 function __renderTarget35AdminTab() {
   const st = __getTarget35State();
+  if (!st.loaded && !st.loading && !st.errorMsg) {
+    st.loaded = true;
+    queueMicrotask(() => __loadTarget35AdminPanel());
+  }
 
   const headerBar = [
     '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">',
