@@ -715,6 +715,8 @@ function renderAdminDashboard() {
     tabBody = __renderNcdsAdminTab();
   } else if (AppState.adminTab === 'drug') {
     tabBody = __renderDrugAdminTab();
+  } else if (AppState.adminTab === 'target35') {
+    tabBody = __renderTarget35AdminTab();
   }
 
   return [
@@ -731,6 +733,7 @@ function renderAdminDashboard() {
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='bp'?'active':'') + '" data-atab="bp">🩸 เฝ้าระวังความดัน</button>',
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='ncds'?'active':'') + '" data-atab="ncds">🩺 NCDs Dashboard</button>',
     '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='drug'?'active':'') + '" data-atab="drug">💊 Drug</button>',
+    '      <button type="button" class="admin-tab-btn ' + (AppState.adminTab==='target35'?'active':'') + '" data-atab="target35">🎯 เป้าคัดกรอง 35 ปี</button>',
     '    </div>',
     tabBody,
     '  </div></div>',
@@ -1183,6 +1186,7 @@ document.addEventListener('click', async (e) => {
     if (el.dataset.atab === 'bp') cloudFetch('/api/tenant/bp-monitor?date=' + AppState.bpDate).then((r) => { if (r.ok && r.data.success) { AppState.bpData = r.data.data || []; render(); } });
     if (el.dataset.atab === 'ncds') __loadNcdsAdminPanel();
     if (el.dataset.atab === 'drug') __loadDrugAdminPanel();
+    if (el.dataset.atab === 'target35') __loadTarget35AdminPanel();
     return;
   }
   if (el.dataset.vhvCid) {
@@ -2304,3 +2308,560 @@ document.addEventListener('click', async (e) => {
   }
 });
 // === [END STANDALONE DRUG MODULE] ===
+
+// === [TARGET 35+ VILLAGE & HBPM RECALL ADMIN MODULE] ===
+function __getTarget35State() {
+  if (!AppState.target35) {
+    AppState.target35 = {
+      subTab: 'target', // 'target' | 'recall'
+      excludeChronic: true,
+      loading: false,
+      errorMsg: '',
+      hisType: 'JHCIS',
+      fiscalYearBE: null,
+      fiscalStart: '',
+      fiscalEnd: '',
+      summary: { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 },
+      villages: [],
+      villageFilter: 'ALL',
+      riskFilter: 'all', // 'all' | 'high' | 'medium' | 'low'
+      selectedVillage: null,
+      loadingVillage: false,
+      residents: [],
+      screenFilter: 'unscreened', // 'unscreened' | 'screened' | 'all'
+      residentRiskFilter: 'all', // 'all' | 'elderly' | 'adult' | 'chronic'
+      searchText: '',
+      // HBPM Recall sub-tab
+      recallDays: 60,
+      recallLoading: false,
+      recallError: '',
+      recallSummary: { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 },
+      recallVillages: [],
+      recallItems: [],
+      recallVillageFilter: 'ALL',
+      recallRiskFilter: 'all', // 'all' | 'critical' | 'high'
+      recallStatusFilter: 'all', // 'all' | 'overdue' | 'pending' | 'done'
+      recallSearch: '',
+      editingRecallKey: null,
+    };
+  }
+  return AppState.target35;
+}
+
+function __t35BarColor(pct) {
+  const n = Number(pct) || 0;
+  if (n >= 90) return '#16a34a';
+  if (n >= 60) return '#f59e0b';
+  return '#dc2626';
+}
+
+function __t35FmtDateBE(iso) {
+  if (!iso) return '-';
+  const p = String(iso).slice(0, 10).split('-');
+  if (p.length !== 3) return String(iso);
+  const months = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+  const y = parseInt(p[0], 10);
+  return parseInt(p[2], 10) + ' ' + (months[parseInt(p[1], 10) - 1] || p[1]) + ' ' + (y < 2400 ? y + 543 : y);
+}
+
+async function __loadTarget35Summary() {
+  const st = __getTarget35State();
+  st.loading = true;
+  st.errorMsg = '';
+  render();
+  try {
+    const r = await jhcisFetch('/jhcis-api/target-35/summary?excludeChronic=' + (st.excludeChronic ? '1' : '0'));
+    if (r.ok && r.data && r.data.success) {
+      st.hisType = r.data.hisType || 'JHCIS';
+      st.fiscalYearBE = r.data.fiscalYearBE || null;
+      st.fiscalStart = r.data.fiscalStart || '';
+      st.fiscalEnd = r.data.fiscalEnd || '';
+      st.summary = r.data.summary || { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 };
+      st.villages = r.data.villages || [];
+    } else if (r.status === 404) {
+      st.errorMsg = 'Local Connector เครื่องนี้ยังเป็นเวอร์ชันเก่า (ยังไม่รองรับ /target-35) กรุณารออัปเดต OTA 30 วินาที หรือกด "เช็กอัปเดตทันที" ที่ http://127.0.0.1:4999';
+    } else {
+      st.errorMsg = (r.data && r.data.message) || ('โหลดข้อมูลไม่สำเร็จ (HTTP ' + (r.status || 'ERR') + ')');
+    }
+  } catch (err) {
+    st.errorMsg = (err && err.message) || 'ไม่สามารถเชื่อมต่อ Local Connector ได้';
+  } finally {
+    st.loading = false;
+    if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+  }
+}
+
+async function __openTarget35Village(villageObj) {
+  const st = __getTarget35State();
+  st.selectedVillage = villageObj;
+  st.loadingVillage = true;
+  st.errorMsg = '';
+  st.screenFilter = 'unscreened';
+  st.residentRiskFilter = 'all';
+  st.searchText = '';
+  render();
+  try {
+    const url = '/jhcis-api/target-35/village/' + encodeURIComponent(villageObj.villcode) + '?excludeChronic=' + (st.excludeChronic ? '1' : '0');
+    const r = await jhcisFetch(url);
+    if (r.ok && r.data && r.data.success) {
+      st.residents = r.data.residents || [];
+    } else {
+      st.errorMsg = (r.data && r.data.message) || 'โหลดรายชื่อหมู่บ้านไม่สำเร็จ';
+      st.residents = [];
+    }
+  } catch (err) {
+    st.errorMsg = (err && err.message) || 'เชื่อมต่อ Local Connector ไม่สำเร็จ';
+    st.residents = [];
+  } finally {
+    st.loadingVillage = false;
+    if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+  }
+}
+
+async function __loadRecallList() {
+  const st = __getTarget35State();
+  st.recallLoading = true;
+  st.recallError = '';
+  render();
+  try {
+    const r = await jhcisFetch('/jhcis-api/recall/list?days=' + encodeURIComponent(st.recallDays));
+    if (r.ok && r.data && r.data.success) {
+      st.recallSummary = r.data.summary || { total: 0, overdue: 0, pending: 0, done: 0, critical: 0 };
+      st.recallVillages = r.data.villages || [];
+      st.recallItems = r.data.items || [];
+    } else if (r.status === 404) {
+      st.recallError = 'Local Connector ยังเป็นเวอร์ชันเก่า กรุณาอัปเดต OTA ก่อนใช้งานโหมดติดตามความดัน (HBPM)';
+    } else {
+      st.recallError = (r.data && r.data.message) || 'โหลดรายการติดตามไม่สำเร็จ';
+    }
+  } catch (err) {
+    st.recallError = (err && err.message) || 'เชื่อมต่อ Local Connector ไม่สำเร็จ';
+  } finally {
+    st.recallLoading = false;
+    if (AppState.view === 'admin' && AppState.adminTab === 'target35') render();
+  }
+}
+
+function __loadTarget35AdminPanel() {
+  const st = __getTarget35State();
+  if (st.subTab === 'recall') {
+    __loadRecallList();
+  } else {
+    __loadTarget35Summary();
+    if (st.selectedVillage) __openTarget35Village(st.selectedVillage);
+  }
+}
+
+function __getFilteredTarget35Residents() {
+  const st = __getTarget35State();
+  const q = String(st.searchText || '').trim().toLowerCase();
+  return (st.residents || []).filter((r) => {
+    if (st.screenFilter === 'unscreened' && r.screened) return false;
+    if (st.screenFilter === 'screened' && !r.screened) return false;
+    if (st.residentRiskFilter === 'elderly' && !(r.age !== null && Number(r.age) >= 60)) return false;
+    if (st.residentRiskFilter === 'adult' && !(r.age !== null && Number(r.age) < 60)) return false;
+    if (st.residentRiskFilter === 'chronic' && !r.isChronicDmHt) return false;
+    if (q) {
+      const hay = [r.fullname, r.idcard || r.cid, r.house_no || r.hno, r.phone, r.pid].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function __exportTarget35Csv() {
+  const st = __getTarget35State();
+  if (!st.selectedVillage) return;
+  const rowsData = __getFilteredTarget35Residents();
+  if (!rowsData.length) return alert('ไม่มีรายชื่อตามเงื่อนไขที่เลือกสำหรับส่งออก');
+
+  const headerRow = [
+    'pcucodeperson',
+    'pid',
+    'idcard',
+    'fullname',
+    'birth',
+    'age',
+    'house_no',
+    'village_code',
+    'phone',
+    'screen_status',
+    'last_screen_date',
+  ];
+  const escCsv = (val) => '"' + String(val == null ? '' : val).replace(/"/g, '""') + '"';
+  const bodyRows = rowsData.map((r) => {
+    const cidStr = String(r.idcard || r.cid || '').trim();
+    return [
+      r.pcucodeperson || '',
+      r.pid || '',
+      cidStr ? '="' + cidStr + '"' : '',
+      r.fullname || '',
+      r.birth || '',
+      r.age != null ? r.age : '',
+      r.house_no || r.hno || '',
+      r.village_code || r.villcode || '',
+      r.phone || '',
+      r.screened ? 'คัดกรองแล้ว' : 'ยังไม่คัดกรอง',
+      r.lastScreenDate || '',
+    ];
+  });
+
+  const csv = '\uFEFF' + [headerRow, ...bodyRows].map((row) => row.map(escCsv).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'target35_moo' + (st.selectedVillage.villno || st.selectedVillage.villcode) + '_' + st.screenFilter + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function __renderTarget35VillageDetail(st) {
+  const v = st.selectedVillage;
+  const all = st.residents || [];
+  const vScreened = all.filter((r) => r.screened).length;
+  const vTarget = all.length;
+  const vRemain = vTarget - vScreened;
+  const vPct = vTarget > 0 ? Math.round((vScreened / vTarget) * 1000) / 10 : 0;
+  const filtered = __getFilteredTarget35Residents();
+
+  const rowsHtml = st.loadingVillage
+    ? '<tr><td colspan="6" style="padding:26px;text-align:center;color:#0284c7;font-weight:700;">กำลังโหลดรายชื่อจาก ' + esc(st.hisType) + '...</td></tr>'
+    : (!filtered.length
+      ? '<tr><td colspan="6" style="padding:22px;text-align:center;color:#94a3b8;">ไม่พบรายชื่อตามเงื่อนไขที่เลือก</td></tr>'
+      : filtered.map((r) => {
+          const cidVal = r.idcard || r.cid || '-';
+          const hnoVal = r.house_no || r.hno || '-';
+          const ageBadge = r.age != null && Number(r.age) >= 60
+            ? ' <span style="background:#fef3c7;color:#b45309;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:700;">ผู้สูงอายุ</span>'
+            : '';
+          const chronicBadge = r.isChronicDmHt
+            ? ' <span style="background:#ede9fe;color:#6d28d9;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:700;">DM/HT เดิม</span>'
+            : '';
+          return '<tr style="border-top:1px solid #f1f5f9;">' +
+            '<td style="padding:8px;text-align:center;font-weight:700;color:#334155;">' + esc(hnoVal) + '</td>' +
+            '<td style="padding:8px;"><div style="font-weight:700;color:#0f172a;">' + esc(r.fullname) + ageBadge + chronicBadge + '</div><div style="font-size:11.5px;color:#64748b;font-family:monospace;">CID: ' + esc(cidVal) + ' · PID: ' + esc(r.pid) + '</div></td>' +
+            '<td style="padding:8px;text-align:center;font-size:12px;color:#475569;">' + esc(__t35FmtDateBE(r.birth)) + '</td>' +
+            '<td style="padding:8px;text-align:center;font-weight:700;color:#334155;">' + (r.age != null ? esc(r.age) + ' ปี' : '-') + '</td>' +
+            '<td style="padding:8px;text-align:center;font-size:12px;color:#475569;">' + esc(r.phone || '-') + '</td>' +
+            '<td style="padding:8px;text-align:center;">' + (r.screened
+              ? '<span style="background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">คัดกรองแล้ว</span><div style="font-size:10.5px;color:#64748b;margin-top:2px;">' + esc(__t35FmtDateBE(r.lastScreenDate)) + '</div>'
+              : '<span style="background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">ยังไม่คัดกรอง</span>') + '</td>' +
+          '</tr>';
+        }).join(''));
+
+  return [
+    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:2px solid #d1fae5;padding-bottom:10px;margin-bottom:12px;">',
+    '  <div>',
+    '    <h3 style="margin:0;color:#047857;font-size:18px;">' + esc(v.label) + ' (ปีงบประมาณ ' + esc(st.fiscalYearBE || '') + ')</h3>',
+    '    <div style="font-size:12.5px;color:#475569;margin-top:3px;">คัดกรองแล้ว <strong>' + vScreened + '</strong> / ' + vTarget + ' คน (' + vPct + '%) · คงเหลือ <strong style="color:#dc2626;">' + vRemain + '</strong> คน</div>',
+    '  </div>',
+    '  <div style="display:flex;gap:8px;flex-wrap:wrap;">',
+    '    <button type="button" data-t35-act="export-csv" ' + (!filtered.length ? 'disabled' : '') + ' style="padding:8px 13px;border-radius:9px;border:none;background:#059669;color:#fff;font-weight:700;cursor:pointer;font-size:13px;">📥 ส่งออก CSV (' + filtered.length + ' ราย)</button>',
+    '    <button type="button" data-t35-act="back-villages" style="padding:8px 13px;border-radius:9px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;font-weight:700;cursor:pointer;font-size:13px;">← กลับหน้ารวมหมู่บ้าน</button>',
+    '  </div>',
+    '</div>',
+
+    '<div style="height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-bottom:12px;"><div style="width:' + Math.min(100, vPct) + '%;height:100%;background:' + __t35BarColor(vPct) + ';transition:width .3s;"></div></div>',
+
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;">',
+    '  <button type="button" data-t35-sfilter="unscreened" style="padding:7px 12px;border-radius:8px;border:none;font-weight:700;cursor:pointer;font-size:13px;background:' + (st.screenFilter === 'unscreened' ? '#dc2626;color:#fff;' : '#f1f5f9;color:#475569;') + '">ยังไม่คัดกรอง (' + vRemain + ')</button>',
+    '  <button type="button" data-t35-sfilter="screened" style="padding:7px 12px;border-radius:8px;border:none;font-weight:700;cursor:pointer;font-size:13px;background:' + (st.screenFilter === 'screened' ? '#16a34a;color:#fff;' : '#f1f5f9;color:#475569;') + '">คัดกรองแล้ว (' + vScreened + ')</button>',
+    '  <button type="button" data-t35-sfilter="all" style="padding:7px 12px;border-radius:8px;border:none;font-weight:700;cursor:pointer;font-size:13px;background:' + (st.screenFilter === 'all' ? '#0284c7;color:#fff;' : '#f1f5f9;color:#475569;') + '">ทั้งหมด (' + vTarget + ')</button>',
+    '  <select id="t35ResidentRiskSel" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="all" ' + (st.residentRiskFilter === 'all' ? 'selected' : '') + '>กลุ่มเสี่ยง: ทั้งหมด</option>',
+    '    <option value="elderly" ' + (st.residentRiskFilter === 'elderly' ? 'selected' : '') + '>เสี่ยงสูง: ผู้สูงอายุ 60 ปีขึ้นไป</option>',
+    '    <option value="adult" ' + (st.residentRiskFilter === 'adult' ? 'selected' : '') + '>วัยทำงาน 35–59 ปี</option>',
+    '    <option value="chronic" ' + (st.residentRiskFilter === 'chronic' ? 'selected' : '') + '>ผู้ป่วย DM/HT เดิม</option>',
+    '  </select>',
+    '  <input id="t35SearchInput" type="text" value="' + escAttr(st.searchText || '') + '" placeholder="ค้นหาชื่อ, นามสกุล, เลขบัตร, บ้านเลขที่..." style="flex:1;min-width:190px;padding:7px 11px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;" />',
+    '</div>',
+
+    (st.errorMsg ? '<div style="margin-bottom:10px;padding:10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:13px;">' + esc(st.errorMsg) + '</div>' : ''),
+
+    '<div style="max-height:440px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:12px;background:#fff;">',
+    '  <table style="width:100%;border-collapse:collapse;font-size:13px;">',
+    '    <thead style="background:#f8fafc;position:sticky;top:0;"><tr><th style="padding:9px;text-align:center;">บ้านเลขที่</th><th style="padding:9px;text-align:left;">ชื่อ-สกุล / เลขบัตร</th><th style="padding:9px;text-align:center;">วันเกิด</th><th style="padding:9px;text-align:center;">อายุ</th><th style="padding:9px;text-align:center;">โทร</th><th style="padding:9px;text-align:center;">สถานะ</th></tr></thead>',
+    '    <tbody>' + rowsHtml + '</tbody>',
+    '  </table>',
+    '</div>',
+  ].join('');
+}
+
+function __renderRecallSubTab(st) {
+  const q = String(st.recallSearch || '').trim().toLowerCase();
+  const filtered = (st.recallItems || []).filter((it) => {
+    if (st.recallVillageFilter !== 'ALL' && it.villcode !== st.recallVillageFilter) return false;
+    if (st.recallRiskFilter !== 'all' && it.riskLevel !== st.recallRiskFilter) return false;
+    if (st.recallStatusFilter !== 'all' && it.status !== st.recallStatusFilter) return false;
+    if (q) {
+      const hay = [it.fullname, it.cid, it.hno, it.phone, it.villLabel].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const rowsHtml = st.recallLoading
+    ? '<tr><td colspan="5" style="padding:24px;text-align:center;color:#0284c7;font-weight:700;">กำลังโหลดรายการติดตามความดันสูง...</td></tr>'
+    : (!filtered.length
+      ? '<tr><td colspan="5" style="padding:22px;text-align:center;color:#94a3b8;">ไม่พบผู้ป่วยกลุ่มเสี่ยงความดันสูงตามเงื่อนไขที่เลือก</td></tr>'
+      : filtered.map((it) => {
+          const isEditing = st.editingRecallKey === it.key;
+          const riskPill = it.riskLevel === 'critical'
+            ? '<span style="background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">วิกฤต ' + esc(it.riskSys) + '/' + esc(it.riskDia) + '</span>'
+            : '<span style="background:#fef3c7;color:#b45309;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">สูง ' + esc(it.riskSys) + '/' + esc(it.riskDia) + '</span>';
+          const statusPill = it.status === 'done'
+            ? '<span style="background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">ติดตามแล้ว</span>'
+            : (it.status === 'overdue'
+              ? '<span style="background:#fee2e2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">เลยกำหนด ' + Math.abs(it.daysToDue) + ' วัน</span>'
+              : '<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;">นัดอีก ' + esc(it.daysToDue) + ' วัน</span>');
+
+          const editFormRow = isEditing
+            ? '<tr style="background:#f0f9ff;"><td colspan="5" style="padding:12px;">' +
+              '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:8px;">' +
+                '<div><label style="font-size:11.5px;font-weight:700;display:block;">สถานะติดตาม</label><select id="rcEditStatus" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid #cbd5e1;"><option value="done" ' + (it.status === 'done' ? 'selected' : '') + '>ติดตามแล้ว (done)</option><option value="pending" ' + (it.status !== 'done' ? 'selected' : '') + '>รอติดตาม (pending)</option></select></div>' +
+                '<div><label style="font-size:11.5px;font-weight:700;display:block;">HBPM ตัวบน (SYS)</label><input id="rcEditSys" type="number" value="' + escAttr(it.hbpmSys || '') + '" placeholder="เช่น 132" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>' +
+                '<div><label style="font-size:11.5px;font-weight:700;display:block;">HBPM ตัวล่าง (DIA)</label><input id="rcEditDia" type="number" value="' + escAttr(it.hbpmDia || '') + '" placeholder="เช่น 84" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>' +
+                '<div><label style="font-size:11.5px;font-weight:700;display:block;">ผู้ติดตาม (อสม./จนท.)</label><input id="rcEditVhv" value="' + escAttr(it.vhvName || (AppState.user && AppState.user.name) || '') + '" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid #cbd5e1;box-sizing:border-box;" /></div>' +
+              '</div>' +
+              '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">' +
+                '<input id="rcEditNote" value="' + escAttr(it.note || '') + '" placeholder="บันทึกผลการติดตาม/คำแนะนำ..." style="flex:1;min-width:200px;padding:6px 10px;border-radius:7px;border:1px solid #cbd5e1;" />' +
+                '<button type="button" data-rc-save="' + escAttr(it.key) + '" style="padding:7px 14px;border:none;border-radius:8px;background:#059669;color:#fff;font-weight:700;cursor:pointer;font-size:12.5px;">💾 บันทึกติดตาม</button>' +
+                '<button type="button" data-t35-act="cancel-recall-edit" style="padding:7px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#475569;font-weight:700;cursor:pointer;font-size:12.5px;">ยกเลิก</button>' +
+              '</div>' +
+              '</td></tr>'
+            : '';
+
+          return '<tr style="border-top:1px solid #f1f5f9;">' +
+            '<td style="padding:9px;"><strong>' + esc(it.fullname) + '</strong>' + (it.age != null ? ' <span style="font-size:12px;color:#64748b;">(' + esc(it.age) + ' ปี)</span>' : '') + '<div style="font-size:11.5px;color:#64748b;">' + esc(it.villLabel) + (it.hno ? ' บ้านเลขที่ ' + esc(it.hno) : '') + (it.phone ? ' · โทร ' + esc(it.phone) : '') + '</div></td>' +
+            '<td style="padding:9px;text-align:center;">' + riskPill + '<div style="font-size:11px;color:#64748b;margin-top:2px;">วันที่ ' + esc(__t35FmtDateBE(it.riskDate)) + '</div></td>' +
+            '<td style="padding:9px;text-align:center;">' + (it.followupSys && it.followupDia ? '<strong style="color:#0369a1;">' + esc(it.followupSys) + '/' + esc(it.followupDia) + '</strong><div style="font-size:11px;color:#64748b;">' + esc(__t35FmtDateBE(it.followupDate)) + '</div>' : '<span style="color:#94a3b8;font-size:12px;">ยังไม่มีค่าซ้ำ</span>') + '</td>' +
+            '<td style="padding:9px;text-align:center;">' + statusPill + (it.note ? '<div style="font-size:11px;color:#475569;margin-top:2px;">' + esc(it.note) + '</div>' : '') + '</td>' +
+            '<td style="padding:9px;text-align:center;"><button type="button" data-rc-edit="' + escAttr(it.key) + '" style="padding:5px 10px;border:none;border-radius:7px;background:#0284c7;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">อัปเดต</button></td>' +
+          '</tr>' + editFormRow;
+        }).join(''));
+
+  const s = st.recallSummary || {};
+  return [
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;margin-bottom:12px;">',
+    '  <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11.5px;color:#475569;font-weight:700;">กลุ่มเสี่ยงทั้งหมด</div><div style="font-size:22px;font-weight:800;color:#0f172a;">' + (s.total || 0) + '</div></div>',
+    '  <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11.5px;color:#b91c1c;font-weight:700;">เลยกำหนดติดตาม</div><div style="font-size:22px;font-weight:800;color:#991b1b;">' + (s.overdue || 0) + '</div></div>',
+    '  <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11.5px;color:#b45309;font-weight:700;">วิกฤต (≥180/110)</div><div style="font-size:22px;font-weight:800;color:#92400e;">' + (s.critical || 0) + '</div></div>',
+    '  <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11.5px;color:#15803d;font-weight:700;">ติดตามแล้ว</div><div style="font-size:22px;font-weight:800;color:#166534;">' + (s.done || 0) + '</div></div>',
+    '</div>',
+
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center;">',
+    '  <select id="rcDaysSel" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="30" ' + (st.recallDays === 30 ? 'selected' : '') + '>ย้อนหลัง 30 วัน</option>',
+    '    <option value="60" ' + (st.recallDays === 60 ? 'selected' : '') + '>ย้อนหลัง 60 วัน</option>',
+    '    <option value="90" ' + (st.recallDays === 90 ? 'selected' : '') + '>ย้อนหลัง 90 วัน</option>',
+    '    <option value="180" ' + (st.recallDays === 180 ? 'selected' : '') + '>ย้อนหลัง 180 วัน</option>',
+    '  </select>',
+    '  <select id="rcVillSel" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="ALL">ทุกหมู่บ้าน</option>' + (st.recallVillages || []).map((v) => '<option value="' + escAttr(v.villcode) + '" ' + (st.recallVillageFilter === v.villcode ? 'selected' : '') + '>' + esc(v.label) + '</option>').join(''),
+    '  </select>',
+    '  <select id="rcRiskSel" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="all" ' + (st.recallRiskFilter === 'all' ? 'selected' : '') + '>ความเสี่ยง: ทั้งหมด</option>',
+    '    <option value="critical" ' + (st.recallRiskFilter === 'critical' ? 'selected' : '') + '>วิกฤต (≥180/110)</option>',
+    '    <option value="high" ' + (st.recallRiskFilter === 'high' ? 'selected' : '') + '>สูง (≥141/91)</option>',
+    '  </select>',
+    '  <select id="rcStatusSel" style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="all" ' + (st.recallStatusFilter === 'all' ? 'selected' : '') + '>สถานะ: ทั้งหมด</option>',
+    '    <option value="overdue" ' + (st.recallStatusFilter === 'overdue' ? 'selected' : '') + '>เลยกำหนด</option>',
+    '    <option value="pending" ' + (st.recallStatusFilter === 'pending' ? 'selected' : '') + '>รอติดตาม</option>',
+    '    <option value="done" ' + (st.recallStatusFilter === 'done' ? 'selected' : '') + '>ติดตามแล้ว</option>',
+    '  </select>',
+    '  <input id="rcSearchInput" type="text" value="' + escAttr(st.recallSearch || '') + '" placeholder="ค้นหาชื่อ, เลขบัตร, บ้านเลขที่..." style="flex:1;min-width:160px;padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:13px;" />',
+    '</div>',
+
+    (st.recallError ? '<div style="margin-bottom:10px;padding:10px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:13px;">' + esc(st.recallError) + '</div>' : ''),
+
+    '<div style="max-height:440px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:12px;background:#fff;">',
+    '  <table style="width:100%;border-collapse:collapse;font-size:13px;">',
+    '    <thead style="background:#f8fafc;position:sticky;top:0;"><tr><th style="padding:9px;text-align:left;">ผู้รับบริการ / หมู่บ้าน</th><th style="padding:9px;text-align:center;">BP เสี่ยง</th><th style="padding:9px;text-align:center;">BP ติดตามซ้ำ</th><th style="padding:9px;text-align:center;">สถานะ</th><th style="padding:9px;text-align:center;">จัดการ</th></tr></thead>',
+    '    <tbody>' + rowsHtml + '</tbody>',
+    '  </table>',
+    '</div>',
+  ].join('');
+}
+
+function __renderTarget35AdminTab() {
+  const st = __getTarget35State();
+
+  const headerBar = [
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">',
+    '  <div>',
+    '    <h3 style="margin:0;color:#047857;font-size:19px;">🎯 ทะเบียนเป้าคัดกรอง 35 ปีรายหมู่บ้าน &amp; ติดตามความดัน (HBPM)</h3>',
+    '    <div style="font-size:12.5px;color:#64748b;margin-top:3px;">ฐานข้อมูล ' + esc(st.hisType || 'JHCIS') + ' · ประชากรอายุ 35+ (Typearea 1, 3) ปีงบประมาณ ' + esc(st.fiscalYearBE || '') + (st.fiscalStart ? ' (' + esc(__t35FmtDateBE(st.fiscalStart)) + ' – ' + esc(__t35FmtDateBE(st.fiscalEnd)) + ')' : '') + '</div>',
+    '  </div>',
+    '  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">',
+    '    <button type="button" data-t35-sub="target" style="padding:7px 12px;border-radius:9px;border:none;font-weight:700;cursor:pointer;font-size:12.5px;background:' + (st.subTab === 'target' ? '#059669;color:#fff;' : '#f1f5f9;color:#475569;') + '">🎯 เป้าคัดกรอง 35 ปี</button>',
+    '    <button type="button" data-t35-sub="recall" style="padding:7px 12px;border-radius:9px;border:none;font-weight:700;cursor:pointer;font-size:12.5px;background:' + (st.subTab === 'recall' ? '#dc2626;color:#fff;' : '#f1f5f9;color:#475569;') + '">❤️‍🩹 ติดตามความดัน (HBPM)</button>',
+    '    <button type="button" class="ios-pill" data-t35-act="refresh">↻ รีเฟรช</button>',
+    '  </div>',
+    '</div>',
+  ].join('');
+
+  if (st.subTab === 'recall') {
+    return headerBar + __renderRecallSubTab(st);
+  }
+
+  if (st.selectedVillage) {
+    return headerBar + __renderTarget35VillageDetail(st);
+  }
+
+  const s = st.summary || { target: 0, screened: 0, remaining: 0, percent: 0, chronicExcluded: 0 };
+  const filteredVillages = (st.villages || []).filter((v) => {
+    if (st.villageFilter !== 'ALL' && v.villcode !== st.villageFilter) return false;
+    if (st.riskFilter === 'high' && !(v.percent < 60)) return false;
+    if (st.riskFilter === 'medium' && !(v.percent >= 60 && v.percent < 90)) return false;
+    if (st.riskFilter === 'low' && !(v.percent >= 90)) return false;
+    return true;
+  });
+
+  const villageRows = st.loading
+    ? '<tr><td colspan="6" style="padding:26px;text-align:center;color:#0284c7;font-weight:700;">กำลังคำนวณเป้าคัดกรอง 35 ปีจากฐานข้อมูล...</td></tr>'
+    : (!filteredVillages.length
+      ? '<tr><td colspan="6" style="padding:24px;text-align:center;color:#94a3b8;">ไม่พบข้อมูลหมู่บ้านตามเงื่อนไขที่เลือก</td></tr>'
+      : filteredVillages.map((v) => {
+          const barCol = __t35BarColor(v.percent);
+          return '<tr data-t35-open-vill="' + escAttr(v.villcode) + '" style="border-top:1px solid #f1f5f9;cursor:pointer;">' +
+            '<td style="padding:10px;font-weight:700;color:#0f172a;">' + esc(v.label) + '<div style="font-size:11px;color:#94a3b8;font-family:monospace;">' + esc(v.villcode) + '</div></td>' +
+            '<td style="padding:10px;text-align:center;">' + Number(v.target || 0).toLocaleString() + '</td>' +
+            '<td style="padding:10px;text-align:center;color:#15803d;font-weight:700;">' + Number(v.screened || 0).toLocaleString() + '</td>' +
+            '<td style="padding:10px;text-align:center;color:' + (v.remaining > 0 ? '#dc2626' : '#64748b') + ';font-weight:700;">' + Number(v.remaining || 0).toLocaleString() + '</td>' +
+            '<td style="padding:10px;min-width:165px;"><div style="display:flex;align-items:center;gap:8px;"><div style="flex:1;height:9px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="width:' + Math.min(100, Number(v.percent || 0)) + '%;height:100%;background:' + barCol + ';"></div></div><span style="font-size:12px;font-weight:800;color:' + barCol + ';min-width:44px;text-align:right;">' + esc(v.percent) + '%</span></div></td>' +
+            '<td style="padding:10px;text-align:center;"><button type="button" data-t35-open-vill="' + escAttr(v.villcode) + '" style="padding:5px 11px;border-radius:7px;border:none;background:#059669;color:#fff;font-weight:700;cursor:pointer;font-size:12px;">เปิดรายชื่อ</button></td>' +
+          '</tr>';
+        }).join(''));
+
+  return [
+    headerBar,
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;">',
+    '  <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#334155;cursor:pointer;background:#f8fafc;padding:8px 12px;border-radius:9px;border:1px solid #e2e8f0;">',
+    '    <input id="t35ExcludeChronicChk" type="checkbox" ' + (st.excludeChronic ? 'checked' : '') + ' style="width:16px;height:16px;accent-color:#059669;" />',
+    '    ไม่รวมผู้ป่วย DM/HT เดิม (E10–E14, I10–I15)' + (st.excludeChronic && s.chronicExcluded > 0 ? ' <span style="color:#64748b;font-weight:400;">(ตัดออก ' + Number(s.chronicExcluded).toLocaleString() + ' คน)</span>' : ''),
+    '  </label>',
+    '  <select id="t35VillFilterSel" style="padding:8px 10px;border-radius:9px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="ALL">กรองหมู่บ้าน: ทุกหมู่บ้าน</option>' + (st.villages || []).map((v) => '<option value="' + escAttr(v.villcode) + '" ' + (st.villageFilter === v.villcode ? 'selected' : '') + '>' + esc(v.label) + '</option>').join(''),
+    '  </select>',
+    '  <select id="t35RiskFilterSel" style="padding:8px 10px;border-radius:9px;border:1px solid #cbd5e1;font-size:13px;background:#fff;">',
+    '    <option value="all" ' + (st.riskFilter === 'all' ? 'selected' : '') + '>ระดับความเร่งด่วน: ทั้งหมด</option>',
+    '    <option value="high" ' + (st.riskFilter === 'high' ? 'selected' : '') + '>🔴 เร่งด่วนมาก (&lt; 60%)</option>',
+    '    <option value="medium" ' + (st.riskFilter === 'medium' ? 'selected' : '') + '>🟡 ปานกลาง (60–89%)</option>',
+    '    <option value="low" ' + (st.riskFilter === 'low' ? 'selected' : '') + '>🟢 ผ่านเกณฑ์ (≥ 90%)</option>',
+    '  </select>',
+    '</div>',
+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px;">',
+    '  <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:12px;text-align:center;"><div style="font-size:12px;color:#475569;font-weight:700;">เป้าหมายทั้งหมด</div><div style="font-size:24px;color:#0f172a;font-weight:800;">' + Number(s.target || 0).toLocaleString() + '</div></div>',
+    '  <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;text-align:center;"><div style="font-size:12px;color:#15803d;font-weight:700;">คัดกรองแล้ว</div><div style="font-size:24px;color:#166534;font-weight:800;">' + Number(s.screened || 0).toLocaleString() + '</div></div>',
+    '  <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:12px;text-align:center;"><div style="font-size:12px;color:#b91c1c;font-weight:700;">คงเหลือยังไม่คัดกรอง</div><div style="font-size:24px;color:#991b1b;font-weight:800;">' + Number(s.remaining || 0).toLocaleString() + '</div></div>',
+    '  <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:12px;text-align:center;"><div style="font-size:12px;color:#1d4ed8;font-weight:700;">ความครอบคลุม</div><div style="font-size:24px;color:' + __t35BarColor(s.percent) + ';font-weight:800;">' + esc(s.percent) + '%</div></div>',
+    '</div>',
+
+    (st.errorMsg ? '<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:13px;">' + esc(st.errorMsg) + '</div>' : ''),
+
+    '<div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#fff;">',
+    '  <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:13.5px;">',
+    '    <thead style="background:#f8fafc;"><tr><th style="padding:10px;text-align:left;">หมู่บ้าน</th><th style="padding:10px;text-align:center;">เป้าหมาย</th><th style="padding:10px;text-align:center;">คัดกรองแล้ว</th><th style="padding:10px;text-align:center;">คงเหลือ</th><th style="padding:10px;text-align:left;">ความคืบหน้า</th><th style="padding:10px;text-align:center;">ดูรายชื่อ</th></tr></thead>',
+    '    <tbody>' + villageRows + '</tbody>',
+    '  </table></div>',
+    '</div>',
+  ].join('');
+}
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (!el || !el.id) return;
+  const st = __getTarget35State();
+  if (el.id === 't35ExcludeChronicChk') {
+    st.excludeChronic = Boolean(el.checked);
+    __loadTarget35Summary();
+    if (st.selectedVillage) __openTarget35Village(st.selectedVillage);
+    return;
+  }
+  if (el.id === 't35VillFilterSel') { st.villageFilter = el.value; render(); return; }
+  if (el.id === 't35RiskFilterSel') { st.riskFilter = el.value; render(); return; }
+  if (el.id === 't35ResidentRiskSel') { st.residentRiskFilter = el.value; render(); return; }
+  if (el.id === 'rcDaysSel') { st.recallDays = Number(el.value) || 60; __loadRecallList(); return; }
+  if (el.id === 'rcVillSel') { st.recallVillageFilter = el.value; render(); return; }
+  if (el.id === 'rcRiskSel') { st.recallRiskFilter = el.value; render(); return; }
+  if (el.id === 'rcStatusSel') { st.recallStatusFilter = el.value; render(); return; }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el || (el.id !== 't35SearchInput' && el.id !== 'rcSearchInput')) return;
+  const st = __getTarget35State();
+  const id = el.id;
+  const pos = el.selectionStart;
+  if (id === 't35SearchInput') st.searchText = el.value;
+  if (id === 'rcSearchInput') st.recallSearch = el.value;
+  render();
+  const next = document.getElementById(id);
+  if (next) {
+    next.focus();
+    try { if (pos != null) next.setSelectionRange(pos, pos); } catch (_) {}
+  }
+});
+
+document.addEventListener('click', async (e) => {
+  const el = e.target && e.target.closest
+    ? e.target.closest('[data-t35-sub],[data-t35-act],[data-t35-open-vill],[data-t35-sfilter],[data-rc-edit],[data-rc-save]')
+    : null;
+  if (!el) return;
+  const st = __getTarget35State();
+
+  if (el.dataset.t35Sub) {
+    st.subTab = el.dataset.t35Sub;
+    st.selectedVillage = null;
+    st.editingRecallKey = null;
+    __loadTarget35AdminPanel();
+    return;
+  }
+  if (el.dataset.t35Sfilter) {
+    st.screenFilter = el.dataset.t35Sfilter;
+    render();
+    return;
+  }
+  if (el.dataset.t35OpenVill != null) {
+    const v = (st.villages || []).find((x) => String(x.villcode) === String(el.dataset.t35OpenVill));
+    if (v) __openTarget35Village(v);
+    return;
+  }
+  if (el.dataset.rcEdit != null) {
+    st.editingRecallKey = st.editingRecallKey === el.dataset.rcEdit ? null : el.dataset.rcEdit;
+    render();
+    return;
+  }
+  if (el.dataset.rcSave != null) {
+    const key = el.dataset.rcSave;
+    const body = {
+      key,
+      status: document.getElementById('rcEditStatus')?.value || 'done',
+      hbpmSys: document.getElementById('rcEditSys')?.value || '',
+      hbpmDia: document.getElementById('rcEditDia')?.value || '',
+      vhvName: document.getElementById('rcEditVhv')?.value || '',
+      note: document.getElementById('rcEditNote')?.value || '',
+    };
+    const r = await jhcisFetch('/jhcis-api/recall/update', { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok && r.data && r.data.success) {
+      st.editingRecallKey = null;
+      await __loadRecallList();
+      alert('✅ บันทึกผลการติดตามเรียบร้อย');
+    } else {
+      alert('❌ ' + ((r.data && r.data.message) || 'บันทึกไม่สำเร็จ'));
+    }
+    return;
+  }
+
+  const act = el.dataset.t35Act;
+  if (act === 'refresh') { __loadTarget35AdminPanel(); return; }
+  if (act === 'back-villages') { st.selectedVillage = null; render(); return; }
+  if (act === 'export-csv') { __exportTarget35Csv(); return; }
+  if (act === 'cancel-recall-edit') { st.editingRecallKey = null; render(); return; }
+});
+// === [END TARGET 35+ VILLAGE & HBPM RECALL ADMIN MODULE] ===
