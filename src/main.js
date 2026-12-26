@@ -1,4 +1,4 @@
-import { mountDentalTab, createInitialDentalState, DENTAL_ICD10_REGEX, DEFAULT_DENTAL_PROCEDURES, DEFAULT_DENTAL_ICD10 } from './dentalChartModule.js';
+import { mountDentalTab, createInitialDentalState, buildVisitDrugDentalRows, DENTAL_ICD10_REGEX, DEFAULT_DENTAL_PROCEDURES, DEFAULT_DENTAL_ICD10 } from './dentalChartModule.js';
 import './styles/full-original.css';
 import {
   AppState, DEFAULT_CLOUD_URL, DOSE_PRESETS,
@@ -224,7 +224,7 @@ async function executeSaveToJHCIS() {
     ageMonths: p.age_months, headCircum: parseFloat(AppState.vitals.headCircum) || 0,
     nlevel: AppState.childDev.nlevel, nlevel2: AppState.childDev.nlevel2, nlevel3: AppState.childDev.nlevel3, growdevelop: AppState.childDev.growdevelop,
     diagNote: isStaff ? AppState.diagNote.trim() : '', timeService: isStaff ? AppState.timeService : '1',
-    icd10List: isStaff ? AppState.icd10List : [], visitDrugDental: AppState.visitDrugDental || [], dentalCheck: (AppState.dentalCheck && AppState.dentalCheck.enabled) ? AppState.dentalCheck : null, drugList: isStaff ? AppState.drugList : [],
+    icd10List: isStaff ? AppState.icd10List : [], ...__getLiveDentalSaveFields(), drugList: isStaff ? AppState.drugList : [],
     smokeStatus: AppState.smokeStatus, alcoholStatus: AppState.alcoholStatus,
     smokeAmount: AppState.smokeAmount, smokeWake: AppState.smokeWake, smokeAdvice: AppState.smokeAdvice, alcoholAdvice: AppState.alcoholAdvice,
     sugarFastingStatus: AppState.sugarFasting, breastCancerScreening: Boolean(isFemale && ageY >= 30 && ageY <= 70),
@@ -2924,12 +2924,47 @@ document.addEventListener('click', async (e) => {
 function __getDentalStoreForCurrentPatient() {
   if (!AppState.dentalByKey) AppState.dentalByKey = {};
   const cid = (AppState.patient && AppState.patient.cid) || 'none';
-  const vn = AppState.activeVisitNo || 'new';
+  const vn = AppState.activeVisitNo ? String(AppState.activeVisitNo) : 'new';
   const key = cid + '__' + vn;
   if (!AppState.dentalByKey[key]) {
-    AppState.dentalByKey[key] = createInitialDentalState((AppState.user && AppState.user.name) || '');
+    const draftKey = cid + '__new';
+    if (vn !== 'new' && AppState.dentalByKey[draftKey]) {
+      AppState.dentalByKey[key] = AppState.dentalByKey[draftKey];
+      delete AppState.dentalByKey[draftKey];
+    } else {
+      AppState.dentalByKey[key] = createInitialDentalState((AppState.user && AppState.user.name) || '');
+    }
   }
   return AppState.dentalByKey[key];
+}
+
+function __getLiveDentalSaveFields() {
+  const cid = (AppState.patient && AppState.patient.cid) || 'none';
+  const vn = AppState.activeVisitNo ? String(AppState.activeVisitNo) : 'new';
+  const store = (AppState.dentalByKey && (AppState.dentalByKey[cid + '__' + vn] || AppState.dentalByKey[cid + '__new'])) || null;
+  let dentalCheck = null;
+  let visitDrugDental = [];
+
+  if (store) {
+    const hasData = Object.keys(store.toothStatus || {}).length > 0
+      || (store.items && store.items.length > 0)
+      || (store.opdDiags && store.opdDiags.length > 0);
+    if (store.dentalCheck && (store.dentalCheck.enabled || (hasData && !store.dentalCheckManualOff))) {
+      store.dentalCheck.enabled = true;
+      dentalCheck = Object.assign({}, store.dentalCheck);
+    }
+    visitDrugDental = buildVisitDrugDentalRows(store.items || []);
+  }
+
+  if (!dentalCheck && AppState.dentalCheck && AppState.dentalCheck.enabled) {
+    dentalCheck = Object.assign({}, AppState.dentalCheck);
+  }
+  if (!visitDrugDental.length && Array.isArray(AppState.visitDrugDental)) {
+    visitDrugDental = AppState.visitDrugDental;
+  }
+
+  console.log('[DentalSave]', { cid, vn, hasDentalCheck: Boolean(dentalCheck), dentalCheck, visitDrugDentalCount: visitDrugDental.length });
+  return { visitDrugDental, dentalCheck };
 }
 
 async function __preloadDentalCatalog() {
