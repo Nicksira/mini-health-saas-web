@@ -1,7 +1,7 @@
 /**
  * dentalChartModule.js
- * แผนผังฟันคลิกได้ (ฟันแท้ 32 ซี่ / ฟันน้ำนม 20 ซี่) + กรองรหัส ICD-10 เฉพาะ K00–K14.99
- * Responsive เต็มรูปแบบสำหรับ Desktop, iPad และสมาร์ทโฟน (iOS/Android)
+ * แผนผังฟันคลิกได้ (ฟันแท้ 32 / ฟันน้ำนม 20) + ฟอร์มตรวจสุขภาพช่องปาก (visitdentalcheck)
+ * + กรองรหัส ICD-10 เฉพาะ K00–K14.99 และเตรียมแถว visitdrugdental (tootharea char(2), surface varchar(5))
  */
 
 const DENTAL_STYLE_ID = 'mhs-dental-chart-styles';
@@ -61,6 +61,25 @@ const PRIM_HALF = [
 ];
 const SURFACES = ['ทั้งซี่', 'M', 'O', 'D', 'B', 'L', 'I', 'F', 'P'];
 
+const CPI_OPTIONS = [
+  { value: '', label: '-- ไม่ระบุ --' },
+  { value: '0', label: '0 - ปกติ' },
+  { value: '1', label: '1 - เหงือกอักเสบมีเลือดออก' },
+  { value: '2', label: '2 - มีหินน้ำลาย' },
+  { value: '3', label: '3 - ร่องลึกปริทันต์ 4-5 มม.' },
+  { value: '4', label: '4 - ร่องลึกปริทันต์ >= 6 มม.' },
+  { value: '9', label: '9 - ไม่ตรวจ / ไม่มีฟัน' },
+];
+
+const CPI_FIELDS = [
+  { key: 'gum', label: 'หลักที่ 1: ฟันหลังบนด้านขวา' },
+  { key: 'gum2', label: 'หลักที่ 2: ฟันหน้าบน' },
+  { key: 'gum3', label: 'หลักที่ 3: ฟันหลังบนด้านซ้าย' },
+  { key: 'gum4', label: 'หลักที่ 4: ฟันหลังล่างด้านซ้าย' },
+  { key: 'gum5', label: 'หลักที่ 5: ฟันหน้าล่าง' },
+  { key: 'gum6', label: 'หลักที่ 6: ฟันหลังล่างด้านขวา' },
+];
+
 const GROUP_OPTIONS = {
   permanent: [
     { value: 'U1_L1', label: 'ทั้งปาก (U1 + L1 — 32 ซี่)' },
@@ -86,11 +105,6 @@ function esc(v) {
   return String(v ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function nowTime() {
-  const d = new Date();
-  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
 function getToothLabel(fdi) {
@@ -148,6 +162,69 @@ function getTeethByGroup(groupKey) {
   }
 }
 
+/**
+ * แปลงรายการหัตถการ + ซี่ฟัน เป็นแถวพร้อมบันทึกเข้าตาราง visitdrugdental
+ * (รองรับ tootharea char(2) และ surface varchar(5))
+ */
+export function buildVisitDrugDentalRows(items = []) {
+  const rows = [];
+  const seen = new Set();
+  for (const it of items) {
+    const dentcode = String(it.code || '').trim().slice(0, 24);
+    if (!dentcode) continue;
+    for (const d of (it.details || [])) {
+      const rawTooth = String(d.tooth || '').trim().toUpperCase();
+      const areas = rawTooth === 'U1+L1' ? ['U1', 'L1'] : [rawTooth.slice(0, 2)];
+      const rawSurf = String(d.surface || '').trim();
+      const surface = (rawSurf === 'ทั้งซี่' || rawSurf === '-') ? '' : rawSurf.replace(/[^A-Za-z0-9]/g, '').slice(0, 5);
+      const comment = String(d.note || '').trim().slice(0, 300);
+      for (const tootharea of areas) {
+        if (!tootharea) continue;
+        const key = dentcode + '|' + tootharea;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rows.push({ dentcode, tootharea, surface, comment });
+      }
+    }
+  }
+  return rows;
+}
+
+export function createInitialDentalCheck(defaultProvider = '') {
+  return {
+    enabled: false,
+    gumstatus: '0',
+    tartar: '0',
+    needfluoride: '2',
+    needscaling: '2',
+    toothmilk: '',
+    toothmilkcorrupt: '',
+    dfilling: '',
+    dextract: '',
+    dfillingneed: '',
+    toothpermanent: '',
+    toothpermanentcorrupt: '',
+    pfilling: '',
+    pextract: '',
+    pfillingneed: '',
+    needsealant: '',
+    needpextract: '',
+    needdextract: '',
+    permanentperma: '',
+    permanentprost: '',
+    prosthesisprost: '',
+    nprosthesis: '4',
+    gum: '',
+    gum2: '',
+    gum3: '',
+    gum4: '',
+    gum5: '',
+    gum6: '',
+    memorec: '',
+    provider: defaultProvider,
+  };
+}
+
 function injectStyles() {
   const existing = document.getElementById(DENTAL_STYLE_ID);
   if (existing) existing.remove();
@@ -171,7 +248,6 @@ function injectStyles() {
     .mhs-dent-btn:disabled { opacity: .45; cursor: not-allowed; }
     .mhs-dent-btn.primary { background: #007AFF; border-color: #007AFF; color: #fff; }
     .mhs-dent-btn.danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
-    .mhs-dent-btn.success { background: #10b981; border-color: #10b981; color: #fff; }
     .mhs-dent-select, .mhs-dent-input { border: 1px solid #cbd5e1; border-radius: 9px; padding: 7px 9px; font-size: 13px; background: #fff; color: #0f172a; max-width: 100%; min-width: 0; }
     .mhs-w-search { width: 185px; }
     .mhs-w-flex { flex: 1 1 180px; min-width: 0; }
@@ -192,21 +268,21 @@ function injectStyles() {
     .mhs-dent-badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #e0f2fe; color: #0369a1; }
     .mhs-dent-badge.warn { background: #fef3c7; color: #92400e; }
     .mhs-dent-section { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #cbd5e1; }
-    .mhs-dent-log { margin-top: 12px; background: #0f172a; color: #e2e8f0; border-radius: 12px; padding: 9px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; max-height: 105px; overflow-y: auto; line-height: 1.5; word-break: break-word; }
-    .mhs-dent-log-ok { color: #86efac; }
-    .mhs-dent-log-err { color: #fca5a5; }
+    .mhs-chk-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .mhs-chk-grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .mhs-chk-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+    .mhs-chk-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .mhs-chk-field label { font-size: 11.5px; font-weight: 600; color: #475569; line-height: 1.25; }
+    .mhs-chk-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px; margin-top: 8px; }
 
-    /* แท็บเล็ต / จอแนวตั้ง */
     @media (max-width: 1024px) {
       .mhs-dent-grid { grid-template-columns: minmax(0, 1fr); }
+      .mhs-chk-grid, .mhs-chk-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
 
-    /* สมาร์ทโฟน: ปรับขนาดเต็มจอ, กัน iOS auto-zoom, แปลงตารางเป็นการ์ดแนวตั้ง */
     @media (max-width: 640px) {
       .mhs-dent-grid { gap: 10px; }
       .mhs-dent-card { padding: 12px; border-radius: 14px; }
-      .mhs-dent-head { gap: 8px; }
-      .mhs-dent-head > .mhs-dent-btn.success { width: 100%; padding: 10px 12px; font-size: 15px; }
       .mhs-dent-seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
       .mhs-dent-seg button { padding: 9px 8px; font-size: 14px; }
       .mhs-dent-svg { max-width: min(100%, 300px); }
@@ -215,46 +291,24 @@ function injectStyles() {
       .mhs-dent-row .mhs-dent-btn { flex: 1 1 auto; min-height: 40px; font-size: 14px; text-align: center; }
       .mhs-dent-select, .mhs-dent-input { font-size: 16px; min-height: 40px; width: 100%; }
       .mhs-w-num, .mhs-w-staff { width: 100%; }
+      .mhs-chk-grid, .mhs-chk-grid-5, .mhs-chk-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .mhs-chk-span2 { grid-column: 1 / -1; }
 
-      /* แปลงตารางเป็นการ์ดอ่านง่าย ไม่ต้องไถซ้าย-ขวา */
       .mhs-dent-table-wrap { border: 0; background: transparent; overflow: visible; }
       .mhs-dent-table, .mhs-dent-table tbody { display: block; width: 100%; }
       .mhs-dent-table thead { display: none; }
       .mhs-dent-table tbody tr {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        padding: 10px;
-        margin-bottom: 8px;
+        display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+        background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px; margin-bottom: 8px;
       }
       .mhs-dent-table tbody tr.active-row { background: #e0f2fe; border-color: #38bdf8; }
       .mhs-dent-table tbody tr.mhs-dent-empty { display: block; background: #f8fafc; }
       .mhs-dent-table tbody tr.mhs-dent-empty td { display: block; width: 100%; padding: 10px 6px; border: 0; }
       .mhs-dent-table tbody tr.mhs-dent-empty td::before { content: none; }
-      .mhs-dent-table td {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        padding: 0;
-        border: 0;
-        min-width: 0;
-        font-size: 13.5px;
-      }
+      .mhs-dent-table td { display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; min-width: 0; font-size: 13.5px; }
       .mhs-dent-table td.mhs-span-2 { grid-column: 1 / -1; }
-      .mhs-dent-table td::before {
-        content: attr(data-label);
-        font-size: 11px;
-        font-weight: 700;
-        color: #64748b;
-      }
-      .mhs-dent-table td[data-inline="1"] {
-        flex-direction: row;
-        align-items: center;
-        justify-content: space-between;
-      }
+      .mhs-dent-table td::before { content: attr(data-label); font-size: 11px; font-weight: 700; color: #64748b; }
+      .mhs-dent-table td[data-inline="1"] { flex-direction: row; align-items: center; justify-content: space-between; }
       .mhs-dent-table td input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; }
     }
   `;
@@ -276,7 +330,7 @@ export function createInitialDentalState(defaultDentist = '') {
     icdSearch: '',
     pickerIcdCode: '',
     defaultDentist,
-    logs: [{ ts: nowTime(), type: 'ok', text: 'พร้อมบันทึกรายการทันตกรรม — แสดงเฉพาะรหัส K00–K14.99' }],
+    dentalCheck: createInitialDentalCheck(defaultDentist),
   };
 }
 
@@ -284,6 +338,7 @@ export function mountDentalTab(container, options = {}) {
   injectStyles();
 
   const state = options.externalState || createInitialDentalState(options.defaultDentist || '');
+  if (!state.dentalCheck) state.dentalCheck = createInitialDentalCheck(options.defaultDentist || '');
   let procedures = (options.procedures && options.procedures.length ? options.procedures : DEFAULT_DENTAL_PROCEDURES);
   let icd10List = (options.icd10List && options.icd10List.length ? options.icd10List : DEFAULT_DENTAL_ICD10)
     .filter((i) => DENTAL_ICD10_REGEX.test(String(i.code || '').trim()));
@@ -294,11 +349,6 @@ export function mountDentalTab(container, options = {}) {
   const selectedSet = new Set(state.selectedTeeth || []);
   const syncSelected = () => { state.selectedTeeth = Array.from(selectedSet); };
 
-  function addLog(text, type = 'ok') {
-    state.logs.push({ ts: nowTime(), type, text });
-    if (state.logs.length > 40) state.logs.shift();
-  }
-
   function getPayload() {
     return {
       visitNo: options.visitNo || '',
@@ -306,10 +356,19 @@ export function mountDentalTab(container, options = {}) {
       fullMouthScaling: state.fullMouthScaling,
       items: state.items,
       opdDiags: state.opdDiags,
+      visitDrugDental: buildVisitDrugDentalRows(state.items),
+      dentalCheck: state.dentalCheck,
     };
   }
 
+  function __autoEnableDentalCheck() {
+    if (!state.dentalCheckManualOff && (state.items.length > 0 || state.opdDiags.length > 0)) {
+      state.dentalCheck.enabled = true;
+    }
+  }
+
   function notifyChange() {
+    __autoEnableDentalCheck();
     syncSelected();
     if (typeof options.onChange === 'function') options.onChange(getPayload());
   }
@@ -349,17 +408,12 @@ export function mountDentalTab(container, options = {}) {
     if (!p) return null;
     state.items.push({
       id: Date.now() + Math.random(),
-      code: p.code,
-      name: p.name,
-      qty: 1,
-      price: Number(p.price || 0),
-      costprice: Number(p.costprice || 0),
-      dentist: options.defaultDentist || state.defaultDentist || '',
-      assistant: '',
+      code: p.code, name: p.name, qty: 1,
+      price: Number(p.price || 0), costprice: Number(p.costprice || 0),
+      dentist: options.defaultDentist || state.defaultDentist || '', assistant: '',
       details: [],
     });
     state.activeItemIndex = state.items.length - 1;
-    addLog(`สร้างรายการ [${p.code}] ${p.name}`);
     return state.items[state.activeItemIndex];
   }
 
@@ -370,11 +424,9 @@ export function mountDentalTab(container, options = {}) {
     if (exists) {
       selectedSet.delete(String(fdi));
       item.details = item.details.filter((d) => String(d.tooth) !== String(fdi));
-      addLog(`เอาซี่ ${fdi} ออกจาก [${item.code}]`);
     } else {
       item.details.push({ tooth: String(fdi), surface: 'ทั้งซี่', note: '', diagCode: '' });
       selectedSet.add(String(fdi));
-      addLog(`บันทึก [${item.code}] ซี่ ${fdi} เรียบร้อย`);
     }
     state.activeDetailIndex = item.details.length - 1;
     notifyChange();
@@ -398,9 +450,8 @@ export function mountDentalTab(container, options = {}) {
         state.items[idx].details.push({ tooth: 'U1+L1', surface: 'ทั้งซี่', note: 'ขูดหินปูนทั้งปาก (Upper U1 + Lower L1)', diagCode: 'K03.6' });
       }
       state.activeItemIndex = idx;
-      addLog(`เลือกขูดหินปูนทั้งปาก (U1+L1) [${p.code}]`);
-    } else {
-      addLog('ยกเลิกโหมดขูดหินปูนทั้งปากอัตโนมัติ');
+      state.dentalCheck.tartar = '1';
+      state.dentalCheck.needscaling = '1';
     }
     notifyChange();
   }
@@ -452,6 +503,13 @@ export function mountDentalTab(container, options = {}) {
     if (!groups.some((g) => g.value === state.groupChoice)) state.groupChoice = groups[0].value;
     const procList = filteredProcs();
     const icdFiltered = filteredIcd10();
+    const ck = state.dentalCheck;
+
+    const numField = (key, label, max = 32) => `
+      <div class="mhs-chk-field">
+        <label>${label}</label>
+        <input class="mhs-dent-input mhs-w-full" type="number" min="0" max="${max}" inputmode="numeric" value="${esc(ck[key])}" placeholder="0" data-action="edit-check" data-field="${key}" />
+      </div>`;
 
     container.innerHTML = `
       <div class="mhs-dent">
@@ -534,7 +592,7 @@ export function mountDentalTab(container, options = {}) {
 
             <div class="mhs-dent-section">
               <div class="mhs-dent-head" style="margin-bottom:6px">
-                <div class="mhs-dent-title" style="font-size:13.5px">รายละเอียดซี่ฟัน${activeItem ? `: ${esc(activeItem.name)}` : ''}</div>
+                <div class="mhs-dent-title" style="font-size:13.5px">รายละเอียดซี่ฟัน (visitdrugdental)${activeItem ? `: ${esc(activeItem.name)}` : ''}</div>
                 <div class="mhs-dent-row" style="margin:0;width:auto">
                   <button type="button" class="mhs-dent-btn" data-action="add-fullmouth">U1+L1 ทั้งปาก</button>
                   <button type="button" class="mhs-dent-btn danger" data-action="del-detail" ${activeItem && state.activeDetailIndex >= 0 ? '' : 'disabled'}>ลบซี่ที่เลือก</button>
@@ -543,7 +601,7 @@ export function mountDentalTab(container, options = {}) {
               <div class="mhs-dent-table-wrap">
                 <table class="mhs-dent-table">
                   <thead>
-                    <tr><th style="width:76px">#tooth</th><th style="width:104px">area/surface</th><th>บันทึกเพิ่มเติม</th><th style="width:165px">โรคของซี่ฟัน (K00–K14.99)</th></tr>
+                    <tr><th style="width:76px">#tooth</th><th style="width:104px">surface</th><th>บันทึกเพิ่มเติม</th><th style="width:165px">โรคของซี่ฟัน (K00–K14.99)</th></tr>
                   </thead>
                   <tbody>
                     ${!activeItem || (activeItem.details || []).length === 0
@@ -607,6 +665,99 @@ export function mountDentalTab(container, options = {}) {
                 </table>
               </div>
             </div>
+
+            <!-- การตรวจสุขภาพช่องปาก (visitdentalcheck) -->
+            <div class="mhs-dent-section">
+              <div class="mhs-dent-head" style="margin-bottom:6px">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;font-weight:700;">
+                  <input type="checkbox" data-action="toggle-check" ${ck.enabled ? 'checked' : ''} style="width:18px;height:18px" />
+                  <span>บันทึกการตรวจสุขภาพช่องปาก (visitdentalcheck)</span>
+                </label>
+                <button type="button" class="mhs-dent-btn" data-action="cpi-normal">ปกติทั้งหมด (CPI 0)</button>
+              </div>
+
+              <div class="mhs-chk-box">
+                <div class="mhs-chk-grid">
+                  <div class="mhs-chk-field">
+                    <label>สุขภาพเหงือก</label>
+                    <select class="mhs-dent-select mhs-w-full" data-action="edit-check" data-field="gumstatus">
+                      <option value="0" ${ck.gumstatus === '0' ? 'selected' : ''}>0: ปกติ</option>
+                      <option value="1" ${ck.gumstatus === '1' ? 'selected' : ''}>1: อักเสบ</option>
+                    </select>
+                  </div>
+                  <div class="mhs-chk-field">
+                    <label>หินน้ำลายหรือไม่</label>
+                    <select class="mhs-dent-select mhs-w-full" data-action="edit-check" data-field="tartar">
+                      <option value="0" ${ck.tartar === '0' ? 'selected' : ''}>0: ไม่พบ</option>
+                      <option value="1" ${ck.tartar === '1' ? 'selected' : ''}>1: พบ</option>
+                    </select>
+                  </div>
+                  <div class="mhs-chk-field">
+                    <label>จำเป็นต้องเคลือบฟลูออไรด์</label>
+                    <select class="mhs-dent-select mhs-w-full" data-action="edit-check" data-field="needfluoride">
+                      <option value="2" ${ck.needfluoride === '2' ? 'selected' : ''}>2: ไม่จำเป็น</option>
+                      <option value="1" ${ck.needfluoride === '1' ? 'selected' : ''}>1: จำเป็น</option>
+                    </select>
+                  </div>
+                  <div class="mhs-chk-field">
+                    <label>จำเป็นต้องขูดหินน้ำลาย</label>
+                    <select class="mhs-dent-select mhs-w-full" data-action="edit-check" data-field="needscaling">
+                      <option value="2" ${ck.needscaling === '2' ? 'selected' : ''}>2: ไม่จำเป็น</option>
+                      <option value="1" ${ck.needscaling === '1' ? 'selected' : ''}>1: จำเป็น</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="mhs-chk-grid-5">
+                  ${numField('toothmilk', 'ฟันน้ำนมที่มี (ซี่)', 20)}
+                  ${numField('toothmilkcorrupt', 'น้ำนมผุไม่ได้อุด', 20)}
+                  ${numField('dfilling', 'น้ำนมได้รับการอุด', 20)}
+                  ${numField('dextract', 'น้ำนมถอน/หลุด', 20)}
+                  ${numField('dfillingneed', 'น้ำนมต้องรักษา-อุด', 20)}
+                </div>
+
+                <div class="mhs-chk-grid-5">
+                  ${numField('toothpermanent', 'ฟันแท้ที่มี (ซี่)', 32)}
+                  ${numField('toothpermanentcorrupt', 'ฟันแท้ผุไม่ได้อุด', 32)}
+                  ${numField('pfilling', 'ฟันแท้ได้รับการอุด', 32)}
+                  ${numField('pextract', 'ฟันแท้ถอน/หลุด', 32)}
+                  ${numField('pfillingneed', 'ฟันแท้ต้องรักษา-อุด', 32)}
+                </div>
+
+                <div class="mhs-chk-grid">
+                  ${numField('needsealant', 'ต้องเคลือบหลุมร่องฟัน', 32)}
+                  ${numField('needpextract', 'ฟันแท้ต้องถอน/รากฟัน', 32)}
+                  ${numField('needdextract', 'น้ำนมต้องถอน/รากฟัน', 20)}
+                  ${numField('permanentperma', 'คู่สบฟันแท้กับฟันแท้', 16)}
+                  ${numField('permanentprost', 'คู่สบฟันแท้-ฟันเทียม (>=60)', 16)}
+                  ${numField('prosthesisprost', 'คู่สบฟันเทียม-เทียม (>=60)', 16)}
+                  <div class="mhs-chk-field">
+                    <label>จำเป็นเรื่องฟันเทียม</label>
+                    <select class="mhs-dent-select mhs-w-full" data-action="edit-check" data-field="nprosthesis">
+                      <option value="4" ${ck.nprosthesis === '4' ? 'selected' : ''}>4: ไม่ต้องใส่</option>
+                      <option value="1" ${ck.nprosthesis === '1' ? 'selected' : ''}>1: ต้องใส่บนและล่าง</option>
+                      <option value="2" ${ck.nprosthesis === '2' ? 'selected' : ''}>2: ต้องใส่ฟันบน</option>
+                      <option value="3" ${ck.nprosthesis === '3' ? 'selected' : ''}>3: ต้องใส่ฟันล่าง</option>
+                    </select>
+                  </div>
+                  <div class="mhs-chk-field">
+                    <label>บันทึกเพิ่มเติม (memorec)</label>
+                    <input class="mhs-dent-input mhs-w-full" type="text" placeholder="บันทึกเพิ่มเติม..." value="${esc(ck.memorec)}" data-action="edit-check" data-field="memorec" />
+                  </div>
+                </div>
+
+                <div style="margin-top:10px;font-size:12px;font-weight:700;color:#4f46e5;">สภาวะปริทันต์ (CPI 6 หลัก)</div>
+                <div class="mhs-chk-grid-2">
+                  ${CPI_FIELDS.map((f) => `
+                    <div class="mhs-chk-field">
+                      <label>${f.label}</label>
+                      <select class="mhs-dent-select mhs-w-full" data-action="edit-check" data-field="${f.key}">
+                        ${CPI_OPTIONS.map((o) => `<option value="${o.value}" ${ck[f.key] === o.value ? 'selected' : ''}>${o.label}</option>`).join('')}
+                      </select>
+                    </div>`).join('')}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>`;
@@ -615,28 +766,25 @@ export function mountDentalTab(container, options = {}) {
   let searchProcTimer = null;
   let searchIcdTimer = null;
 
-  container.onclick = async (e) => {
+  container.onclick = (e) => {
     const el = e.target.closest('[data-action]');
     if (!el || !container.contains(el)) return;
     const act = el.dataset.action;
 
-    if (act === 'mode-perm') { state.chartMode = 'permanent'; addLog('สลับเป็นแผนผังฟันแท้ (32 ซี่)'); render(); }
-    else if (act === 'mode-prim') { state.chartMode = 'primary'; addLog('สลับเป็นแผนผังฟันน้ำนม (20 ซี่)'); render(); }
+    if (act === 'mode-perm') { state.chartMode = 'permanent'; render(); }
+    else if (act === 'mode-prim') { state.chartMode = 'primary'; render(); }
     else if (act === 'toggle-tooth') { addToothToActiveItem(el.dataset.fdi); render(); }
     else if (act === 'add-group') {
       const teeth = getTeethByGroup(state.groupChoice);
       const item = ensureActiveItem();
       if (item) {
-        let added = 0;
         for (const t of teeth) {
           if (!item.details.some((d) => String(d.tooth) === t)) {
             item.details.push({ tooth: t, surface: 'ทั้งซี่', note: `กลุ่ม ${state.groupChoice}`, diagCode: '' });
             selectedSet.add(t);
-            added++;
           }
         }
         state.activeDetailIndex = item.details.length - 1;
-        addLog(`เพิ่มกลุ่ม ${state.groupChoice} เข้า [${item.code}] จำนวน ${added} ซี่`);
         notifyChange(); render();
       }
     } else if (act === 'add-proc') {
@@ -651,15 +799,13 @@ export function mountDentalTab(container, options = {}) {
           details: p.fullMouth ? [{ tooth: 'U1+L1', surface: 'ทั้งซี่', note: 'ทั้งปาก', diagCode: '' }] : [],
         });
         state.activeItemIndex = state.items.length - 1;
-        addLog(`เพิ่มรายการ [${p.code}] ${p.name}`);
         notifyChange(); render();
       }
     } else if (act === 'del-proc') {
       if (state.activeItemIndex >= 0 && state.items[state.activeItemIndex]) {
-        const rm = state.items.splice(state.activeItemIndex, 1)[0];
+        state.items.splice(state.activeItemIndex, 1);
         state.activeItemIndex = state.items.length - 1;
         selectedSet.clear();
-        addLog(`ลบรายการ [${rm.code}] ${rm.name}`);
         notifyChange(); render();
       }
     } else if (act === 'select-item') {
@@ -669,14 +815,12 @@ export function mountDentalTab(container, options = {}) {
       selectedSet.clear();
       (it && it.details || []).forEach((d) => selectedSet.add(String(d.tooth)));
       syncSelected();
-      addLog(`เลือกรายการ [${it ? it.code : ''}] (${(it && it.details || []).length} ซี่)`);
       render();
     } else if (act === 'add-fullmouth') {
       const item = ensureActiveItem();
       if (item && !item.details.some((d) => d.tooth === 'U1+L1')) {
         item.details.push({ tooth: 'U1+L1', surface: 'ทั้งซี่', note: 'ทั้งปาก (Upper U1 + Lower L1)', diagCode: '' });
         state.activeDetailIndex = item.details.length - 1;
-        addLog(`เพิ่ม U1+L1 ทั้งปาก ใน [${item.code}]`);
         notifyChange(); render();
       }
     } else if (act === 'select-detail') {
@@ -689,38 +833,36 @@ export function mountDentalTab(container, options = {}) {
         const rm = item.details.splice(state.activeDetailIndex, 1)[0];
         selectedSet.delete(String(rm.tooth));
         state.activeDetailIndex = item.details.length - 1;
-        addLog(`ลบซี่ ${rm.tooth} ออกจาก [${item.code}]`);
         notifyChange(); render();
       }
     } else if (act === 'add-icd') {
       const list = filteredIcd10();
       const target = list.find((i) => i.code === state.pickerIcdCode) || list[0];
-      if (!target || !DENTAL_ICD10_REGEX.test(target.code)) {
-        addLog('ไม่อนุญาตรหัสนอกกลุ่มทันตกรรม (ต้องเป็น K00–K14.99 เท่านั้น)', 'err');
-      } else if (state.opdDiags.some((d) => d.code === target.code)) {
-        addLog(`มีรหัส ${target.code} ในรายการแล้ว`, 'err');
-      } else {
+      if (target && DENTAL_ICD10_REGEX.test(target.code) && !state.opdDiags.some((d) => d.code === target.code)) {
         state.opdDiags.push({
           code: target.code, name: target.name,
           diagType: state.opdDiags.length === 0 ? '01' : '02',
           continuous: false, nextDate: '',
         });
-        addLog(`เพิ่มรหัสวินิจฉัย ${target.code}`);
         notifyChange();
       }
       render();
     } else if (act === 'del-dx') {
-      const rm = state.opdDiags.splice(Number(el.dataset.xidx), 1)[0];
-      if (rm) addLog(`ลบรหัสวินิจฉัย ${rm.code}`);
+      state.opdDiags.splice(Number(el.dataset.xidx), 1);
+      notifyChange(); render();
+    } else if (act === 'cpi-normal') {
+      state.dentalCheck.enabled = true;
+      state.dentalCheck.gumstatus = '0';
+      state.dentalCheck.tartar = '0';
+      state.dentalCheck.gum = '0';
+      state.dentalCheck.gum2 = '0';
+      state.dentalCheck.gum3 = '0';
+      state.dentalCheck.gum4 = '0';
+      state.dentalCheck.gum5 = '0';
+      state.dentalCheck.gum6 = '0';
       notifyChange(); render();
     } else if (act === 'refresh') {
-      addLog('รีเฟรชแผนผังฟันแล้ว');
       render();
-    } else if (act === 'save-all') {
-      const bad = state.opdDiags.find((d) => !DENTAL_ICD10_REGEX.test(String(d.code || '').trim()));
-      if (bad) { addLog(`รหัส ${bad.code} ไม่อยู่ในช่วง K00–K14.99`, 'err'); render(); return; }
-      notifyChange();
-      if (typeof options.onSave === 'function') await options.onSave(getPayload());
     }
   };
 
@@ -729,6 +871,14 @@ export function mountDentalTab(container, options = {}) {
     if (!el || !container.contains(el)) return;
     const act = el.dataset.action;
     if (act === 'toggle-scaling') { applyFullMouthScaling(el.checked); render(); }
+    else if (act === 'toggle-check') { state.dentalCheck.enabled = el.checked; state.dentalCheckManualOff = !el.checked; notifyChange(); }
+    else if (act === 'edit-check') {
+      state.dentalCheck.enabled = true;
+      state.dentalCheck[el.dataset.field] = el.value;
+      const cb = container.querySelector('[data-action="toggle-check"]');
+      if (cb) cb.checked = true;
+      notifyChange();
+    }
     else if (act === 'select-group') { state.groupChoice = el.value; }
     else if (act === 'pick-proc') { state.pickerProcCode = el.value; }
     else if (act === 'pick-icd') { state.pickerIcdCode = el.value; }
@@ -743,9 +893,7 @@ export function mountDentalTab(container, options = {}) {
       const item = state.items[state.activeItemIndex];
       const d = item && item.details[Number(el.dataset.didx)];
       if (d) {
-        if (el.dataset.field === 'diagCode' && el.value && !DENTAL_ICD10_REGEX.test(el.value)) {
-          addLog(`รหัส ${el.value} นอกช่วง K00–K14.99`, 'err'); render(); return;
-        }
+        if (el.dataset.field === 'diagCode' && el.value && !DENTAL_ICD10_REGEX.test(el.value)) return;
         d[el.dataset.field] = el.value;
         notifyChange();
       }
@@ -761,6 +909,15 @@ export function mountDentalTab(container, options = {}) {
   container.oninput = (e) => {
     const el = e.target.closest('[data-action]');
     if (!el || !container.contains(el)) return;
+    if (el.dataset.action === 'edit-check') {
+      state.dentalCheck.enabled = true;
+      state.dentalCheckManualOff = false;
+      state.dentalCheck[el.dataset.field] = el.value;
+      const cb = container.querySelector('[data-action="toggle-check"]');
+      if (cb) cb.checked = true;
+      notifyChange();
+      return;
+    }
     if (el.dataset.action === 'search-proc') {
       state.procSearch = el.value;
       const updateSel = () => {
