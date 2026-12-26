@@ -1,6 +1,7 @@
 /**
  * dentalChartModule.js
  * แผนผังฟันคลิกได้ (ฟันแท้ 32 ซี่ / ฟันน้ำนม 20 ซี่) + กรองรหัส ICD-10 เฉพาะ K00–K14.99
+ * Responsive เต็มรูปแบบสำหรับ Desktop, iPad และสมาร์ทโฟน (iOS/Android)
  */
 
 const DENTAL_STYLE_ID = 'mhs-dental-chart-styles';
@@ -148,35 +149,41 @@ function getTeethByGroup(groupKey) {
 }
 
 function injectStyles() {
-  if (document.getElementById(DENTAL_STYLE_ID)) return;
+  const existing = document.getElementById(DENTAL_STYLE_ID);
+  if (existing) existing.remove();
   const style = document.createElement('style');
   style.id = DENTAL_STYLE_ID;
   style.textContent = `
-    .mhs-dent { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Sarabun", sans-serif; color: #0f172a; }
-    .mhs-dent-grid { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 14px; align-items: start; }
-    @media (max-width: 1024px) { .mhs-dent-grid { grid-template-columns: 1fr; } }
-    .mhs-dent-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 14px; box-shadow: 0 2px 10px rgba(15, 23, 42, .04); }
+    .mhs-dent, .mhs-dent * { box-sizing: border-box; }
+    .mhs-dent { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Sarabun", sans-serif; color: #0f172a; width: 100%; max-width: 100%; overflow-x: hidden; }
+    .mhs-dent-grid { display: grid; grid-template-columns: 350px minmax(0, 1fr); gap: 14px; align-items: start; width: 100%; }
+    .mhs-dent-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 14px; box-shadow: 0 2px 10px rgba(15, 23, 42, .04); min-width: 0; width: 100%; max-width: 100%; }
     .mhs-dent-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
     .mhs-dent-title { font-size: 15px; font-weight: 700; color: #0f172a; }
     .mhs-dent-sub { font-size: 12px; color: #64748b; }
     .mhs-dent-seg { display: inline-flex; background: #f1f5f9; border-radius: 10px; padding: 3px; gap: 3px; margin: 8px 0; }
-    .mhs-dent-seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; }
+    .mhs-dent-seg button { border: 0; background: transparent; padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; touch-action: manipulation; }
     .mhs-dent-seg button.active { background: #007AFF; color: #fff; box-shadow: 0 1px 4px rgba(0, 122, 255, .32); }
     .mhs-dent-scaling { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 13px; cursor: pointer; }
-    .mhs-dent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
-    .mhs-dent-btn { border: 1px solid #cbd5e1; background: #fff; color: #0f172a; border-radius: 9px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .mhs-dent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; width: 100%; }
+    .mhs-dent-btn { border: 1px solid #cbd5e1; background: #fff; color: #0f172a; border-radius: 9px; padding: 7px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
     .mhs-dent-btn:hover { background: #f1f5f9; }
     .mhs-dent-btn:disabled { opacity: .45; cursor: not-allowed; }
     .mhs-dent-btn.primary { background: #007AFF; border-color: #007AFF; color: #fff; }
     .mhs-dent-btn.danger { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
     .mhs-dent-btn.success { background: #10b981; border-color: #10b981; color: #fff; }
-    .mhs-dent-select, .mhs-dent-input { border: 1px solid #cbd5e1; border-radius: 9px; padding: 6px 9px; font-size: 12.5px; background: #fff; color: #0f172a; }
-    .mhs-dent-svg { width: 100%; max-width: 340px; height: auto; display: block; margin: 6px auto 2px; user-select: none; }
-    .mhs-tooth { cursor: pointer; }
+    .mhs-dent-select, .mhs-dent-input { border: 1px solid #cbd5e1; border-radius: 9px; padding: 7px 9px; font-size: 13px; background: #fff; color: #0f172a; max-width: 100%; min-width: 0; }
+    .mhs-w-search { width: 185px; }
+    .mhs-w-flex { flex: 1 1 180px; min-width: 0; }
+    .mhs-w-num { width: 64px; }
+    .mhs-w-staff { width: 110px; }
+    .mhs-w-full { width: 100%; }
+    .mhs-dent-svg { width: 100%; max-width: 330px; height: auto; display: block; margin: 6px auto 2px; user-select: none; touch-action: manipulation; }
+    .mhs-tooth { cursor: pointer; -webkit-tap-highlight-color: transparent; }
     .mhs-tooth:hover circle { stroke: #007AFF; stroke-width: 2.6; }
-    .mhs-dent-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #475569; margin-top: 6px; justify-content: center; }
+    .mhs-dent-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; font-size: 12px; color: #475569; margin-top: 6px; justify-content: center; }
     .mhs-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; border: 1px solid #94a3b8; }
-    .mhs-dent-table-wrap { overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px; margin-top: 8px; }
+    .mhs-dent-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid #e2e8f0; border-radius: 10px; margin-top: 8px; }
     .mhs-dent-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     .mhs-dent-table th { background: #f8fafc; color: #334155; font-weight: 700; text-align: left; padding: 7px 8px; border-bottom: 1px solid #e2e8f0; white-space: nowrap; }
     .mhs-dent-table td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
@@ -185,9 +192,71 @@ function injectStyles() {
     .mhs-dent-badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #e0f2fe; color: #0369a1; }
     .mhs-dent-badge.warn { background: #fef3c7; color: #92400e; }
     .mhs-dent-section { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #cbd5e1; }
-    .mhs-dent-log { margin-top: 12px; background: #0f172a; color: #e2e8f0; border-radius: 12px; padding: 9px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; max-height: 105px; overflow-y: auto; line-height: 1.5; }
+    .mhs-dent-log { margin-top: 12px; background: #0f172a; color: #e2e8f0; border-radius: 12px; padding: 9px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; max-height: 105px; overflow-y: auto; line-height: 1.5; word-break: break-word; }
     .mhs-dent-log-ok { color: #86efac; }
     .mhs-dent-log-err { color: #fca5a5; }
+
+    /* แท็บเล็ต / จอแนวตั้ง */
+    @media (max-width: 1024px) {
+      .mhs-dent-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    /* สมาร์ทโฟน: ปรับขนาดเต็มจอ, กัน iOS auto-zoom, แปลงตารางเป็นการ์ดแนวตั้ง */
+    @media (max-width: 640px) {
+      .mhs-dent-grid { gap: 10px; }
+      .mhs-dent-card { padding: 12px; border-radius: 14px; }
+      .mhs-dent-head { gap: 8px; }
+      .mhs-dent-head > .mhs-dent-btn.success { width: 100%; padding: 10px 12px; font-size: 15px; }
+      .mhs-dent-seg { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+      .mhs-dent-seg button { padding: 9px 8px; font-size: 14px; }
+      .mhs-dent-svg { max-width: min(100%, 300px); }
+      .mhs-dent-row { gap: 8px; }
+      .mhs-w-search, .mhs-w-flex { width: 100%; flex: 1 1 100%; }
+      .mhs-dent-row .mhs-dent-btn { flex: 1 1 auto; min-height: 40px; font-size: 14px; text-align: center; }
+      .mhs-dent-select, .mhs-dent-input { font-size: 16px; min-height: 40px; width: 100%; }
+      .mhs-w-num, .mhs-w-staff { width: 100%; }
+
+      /* แปลงตารางเป็นการ์ดอ่านง่าย ไม่ต้องไถซ้าย-ขวา */
+      .mhs-dent-table-wrap { border: 0; background: transparent; overflow: visible; }
+      .mhs-dent-table, .mhs-dent-table tbody { display: block; width: 100%; }
+      .mhs-dent-table thead { display: none; }
+      .mhs-dent-table tbody tr {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 12px;
+        padding: 10px;
+        margin-bottom: 8px;
+      }
+      .mhs-dent-table tbody tr.active-row { background: #e0f2fe; border-color: #38bdf8; }
+      .mhs-dent-table tbody tr.mhs-dent-empty { display: block; background: #f8fafc; }
+      .mhs-dent-table tbody tr.mhs-dent-empty td { display: block; width: 100%; padding: 10px 6px; border: 0; }
+      .mhs-dent-table tbody tr.mhs-dent-empty td::before { content: none; }
+      .mhs-dent-table td {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        min-width: 0;
+        font-size: 13.5px;
+      }
+      .mhs-dent-table td.mhs-span-2 { grid-column: 1 / -1; }
+      .mhs-dent-table td::before {
+        content: attr(data-label);
+        font-size: 11px;
+        font-weight: 700;
+        color: #64748b;
+      }
+      .mhs-dent-table td[data-inline="1"] {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .mhs-dent-table td input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -390,7 +459,7 @@ export function mountDentalTab(container, options = {}) {
           <div class="mhs-dent-card">
             <div class="mhs-dent-head">
               <div>
-                <div class="mhs-dent-title">🦷 แผนผังฟัน (คลิกซี่ฟันเพื่อเลือกบริการ)</div>
+                <div class="mhs-dent-title">🦷 แผนผังฟัน (แตะซี่ฟันเพื่อเลือกบริการ)</div>
                 <div class="mhs-dent-sub">${state.chartMode === 'primary' ? 'รูปฟันน้ำนม (20 ซี่)' : 'รูปฟันแท้ (32 ซี่)'}</div>
               </div>
               <button type="button" class="mhs-dent-btn" data-action="refresh">รีเฟรช</button>
@@ -410,7 +479,7 @@ export function mountDentalTab(container, options = {}) {
             </div>
 
             <div class="mhs-dent-row">
-              <select class="mhs-dent-select" data-action="select-group" style="flex:1;min-width:150px">
+              <select class="mhs-dent-select mhs-w-flex" data-action="select-group">
                 ${groups.map((g) => `<option value="${g.value}" ${g.value === state.groupChoice ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}
               </select>
               <button type="button" class="mhs-dent-btn primary" data-action="add-group">+ เพิ่มทั้งกลุ่ม</button>
@@ -419,7 +488,7 @@ export function mountDentalTab(container, options = {}) {
             ${renderSvgChart()}
 
             <div class="mhs-dent-legend">
-              <span><span class="mhs-dot" style="background:#fff"></span>ว่าง (คลิกได้)</span>
+              <span><span class="mhs-dot" style="background:#fff"></span>ว่าง (แตะได้)</span>
               <span><span class="mhs-dot" style="background:#10b981;border-color:#047857"></span>มีรายการแล้ว</span>
               <span><span class="mhs-dot" style="background:#f59e0b;border-color:#b45309"></span>กำลังเลือก</span>
             </div>
@@ -435,30 +504,30 @@ export function mountDentalTab(container, options = {}) {
             </div>
 
             <div class="mhs-dent-row">
-              <input class="mhs-dent-input" type="text" data-action="search-proc" placeholder="ค้นหาหัตถการทันตฯ (cdrug)..." value="${esc(state.procSearch)}" style="width:185px" />
-              <select class="mhs-dent-select" data-action="pick-proc" style="flex:1;min-width:180px">
+              <input class="mhs-dent-input mhs-w-search" type="text" data-action="search-proc" placeholder="ค้นหาหัตถการทันตฯ (cdrug)..." value="${esc(state.procSearch)}" />
+              <select class="mhs-dent-select mhs-w-flex" data-action="pick-proc">
                 ${procList.map((p) => `<option value="${esc(p.code)}" ${p.code === state.pickerProcCode ? 'selected' : ''}>[${esc(p.code)}] ${esc(p.name)} (${Number(p.price || 0)} บ.)</option>`).join('')}
               </select>
               <button type="button" class="mhs-dent-btn primary" data-action="add-proc">+ เพิ่มรายการ</button>
-              <button type="button" class="mhs-dent-btn danger" data-action="del-proc" ${activeItem ? '' : 'disabled'}>ลบ</button>
+              <button type="button" class="mhs-dent-btn danger" data-action="del-proc" ${activeItem ? '' : 'disabled'}>ลบรายการ</button>
             </div>
 
             <div class="mhs-dent-table-wrap">
               <table class="mhs-dent-table">
                 <thead>
-                  <tr><th>รหัส</th><th>รายการทันตกรรม</th><th style="width:64px">จำนวน</th><th style="width:78px">ราคา</th><th>ทันตแพทย์</th><th>ผู้ช่วยฯ</th></tr>
+                  <tr><th>รหัส</th><th>รายการทันตกรรม</th><th style="width:68px">จำนวน</th><th style="width:80px">ราคา</th><th>ทันตแพทย์</th><th>ผู้ช่วยฯ</th></tr>
                 </thead>
                 <tbody>
                   ${state.items.length === 0
-                    ? `<tr><td colspan="6" style="text-align:center;color:#64748b;padding:14px">เลือกหัตถการแล้วกด "+ เพิ่มรายการ" หรือคลิกซี่ฟันด้านซ้ายได้เลย</td></tr>`
+                    ? `<tr class="mhs-dent-empty"><td colspan="6" style="text-align:center;color:#64748b;padding:14px">เลือกหัตถการแล้วกด "+ เพิ่มรายการ" หรือแตะซี่ฟันด้านบนได้เลย</td></tr>`
                     : state.items.map((it, idx) => `
                       <tr class="${idx === state.activeItemIndex ? 'active-row' : ''}" data-action="select-item" data-idx="${idx}">
-                        <td><strong>${esc(it.code)}</strong></td>
-                        <td>${esc(it.name)} <span class="mhs-dent-badge">${(it.details || []).length} จุด</span></td>
-                        <td><input class="mhs-dent-input" style="width:52px" type="number" min="1" value="${esc(it.qty)}" data-action="edit-item" data-idx="${idx}" data-field="qty" /></td>
-                        <td><input class="mhs-dent-input" style="width:66px" type="number" min="0" value="${esc(it.price)}" data-action="edit-item" data-idx="${idx}" data-field="price" /></td>
-                        <td><input class="mhs-dent-input" style="width:105px" type="text" placeholder="ผู้ให้บริการ" value="${esc(it.dentist)}" data-action="edit-item" data-idx="${idx}" data-field="dentist" /></td>
-                        <td><input class="mhs-dent-input" style="width:95px" type="text" placeholder="ผู้ช่วยฯ" value="${esc(it.assistant)}" data-action="edit-item" data-idx="${idx}" data-field="assistant" /></td>
+                        <td class="mhs-span-2" data-label="รหัส / หัตถการ"><strong>${esc(it.code)}</strong></td>
+                        <td class="mhs-span-2" data-label="รายการทันตกรรม">${esc(it.name)} <span class="mhs-dent-badge">${(it.details || []).length} จุด</span></td>
+                        <td data-label="จำนวน"><input class="mhs-dent-input mhs-w-num" type="number" min="1" value="${esc(it.qty)}" data-action="edit-item" data-idx="${idx}" data-field="qty" /></td>
+                        <td data-label="ราคา (บาท)"><input class="mhs-dent-input mhs-w-num" type="number" min="0" value="${esc(it.price)}" data-action="edit-item" data-idx="${idx}" data-field="price" /></td>
+                        <td data-label="ทันตแพทย์"><input class="mhs-dent-input mhs-w-staff" type="text" placeholder="ผู้ให้บริการ" value="${esc(it.dentist)}" data-action="edit-item" data-idx="${idx}" data-field="dentist" /></td>
+                        <td data-label="ผู้ช่วยฯ"><input class="mhs-dent-input mhs-w-staff" type="text" placeholder="ผู้ช่วยฯ" value="${esc(it.assistant)}" data-action="edit-item" data-idx="${idx}" data-field="assistant" /></td>
                       </tr>`).join('')}
                 </tbody>
               </table>
@@ -467,7 +536,7 @@ export function mountDentalTab(container, options = {}) {
             <div class="mhs-dent-section">
               <div class="mhs-dent-head" style="margin-bottom:6px">
                 <div class="mhs-dent-title" style="font-size:13.5px">รายละเอียดซี่ฟัน${activeItem ? `: ${esc(activeItem.name)}` : ''}</div>
-                <div class="mhs-dent-row" style="margin:0">
+                <div class="mhs-dent-row" style="margin:0;width:auto">
                   <button type="button" class="mhs-dent-btn" data-action="add-fullmouth">U1+L1 ทั้งปาก</button>
                   <button type="button" class="mhs-dent-btn danger" data-action="del-detail" ${activeItem && state.activeDetailIndex >= 0 ? '' : 'disabled'}>ลบซี่ที่เลือก</button>
                 </div>
@@ -475,22 +544,22 @@ export function mountDentalTab(container, options = {}) {
               <div class="mhs-dent-table-wrap">
                 <table class="mhs-dent-table">
                   <thead>
-                    <tr><th style="width:76px">#tooth</th><th style="width:104px">area/surface</th><th>บันทึกเพิ่มเติม</th><th style="width:155px">โรคของซี่ฟัน (K00–K14.99)</th></tr>
+                    <tr><th style="width:76px">#tooth</th><th style="width:104px">area/surface</th><th>บันทึกเพิ่มเติม</th><th style="width:165px">โรคของซี่ฟัน (K00–K14.99)</th></tr>
                   </thead>
                   <tbody>
                     ${!activeItem || (activeItem.details || []).length === 0
-                      ? `<tr><td colspan="4" style="text-align:center;color:#64748b;padding:12px">คลิกซี่ฟันด้านซ้ายเพื่อเพิ่มรายละเอียดทันที</td></tr>`
+                      ? `<tr class="mhs-dent-empty"><td colspan="4" style="text-align:center;color:#64748b;padding:12px">แตะซี่ฟันบนแผนผังเพื่อเพิ่มรายละเอียดทันที</td></tr>`
                       : activeItem.details.map((d, di) => `
                         <tr class="${di === state.activeDetailIndex ? 'active-row' : ''}" data-action="select-detail" data-didx="${di}">
-                          <td><strong>${esc(d.tooth)}</strong></td>
-                          <td>
-                            <select class="mhs-dent-select" data-action="edit-detail" data-didx="${di}" data-field="surface">
+                          <td data-label="ซี่ฟัน (#tooth)"><strong>${esc(d.tooth)}</strong></td>
+                          <td data-label="ด้านฟัน (surface)">
+                            <select class="mhs-dent-select mhs-w-full" data-action="edit-detail" data-didx="${di}" data-field="surface">
                               ${SURFACES.map((s) => `<option value="${s}" ${d.surface === s ? 'selected' : ''}>${s}</option>`).join('')}
                             </select>
                           </td>
-                          <td><input class="mhs-dent-input" style="width:100%" type="text" placeholder="บันทึกเพิ่มเติม" value="${esc(d.note)}" data-action="edit-detail" data-didx="${di}" data-field="note" /></td>
-                          <td>
-                            <select class="mhs-dent-select" style="width:100%" data-action="edit-detail" data-didx="${di}" data-field="diagCode">
+                          <td class="mhs-span-2" data-label="บันทึกเพิ่มเติม"><input class="mhs-dent-input mhs-w-full" type="text" placeholder="บันทึกเพิ่มเติม" value="${esc(d.note)}" data-action="edit-detail" data-didx="${di}" data-field="note" /></td>
+                          <td class="mhs-span-2" data-label="โรคของซี่ฟัน (K00–K14.99)">
+                            <select class="mhs-dent-select mhs-w-full" data-action="edit-detail" data-didx="${di}" data-field="diagCode">
                               <option value="">-- ไม่ระบุ --</option>
                               ${icd10List.map((i) => `<option value="${esc(i.code)}" ${d.diagCode === i.code ? 'selected' : ''}>${esc(i.code)} ${esc(i.name)}</option>`).join('')}
                             </select>
@@ -506,8 +575,8 @@ export function mountDentalTab(container, options = {}) {
                 <div class="mhs-dent-title" style="font-size:13.5px">รหัสวินิจฉัยโรคทางทันตกรรม OPD <span class="mhs-dent-badge warn">เฉพาะ K00–K14.99</span></div>
               </div>
               <div class="mhs-dent-row">
-                <input class="mhs-dent-input" type="text" data-action="search-icd" placeholder="ค้นหารหัส/ชื่อโรค K00–K14..." value="${esc(state.icdSearch)}" style="width:185px" />
-                <select class="mhs-dent-select" data-action="pick-icd" style="flex:1;min-width:180px">
+                <input class="mhs-dent-input mhs-w-search" type="text" data-action="search-icd" placeholder="ค้นหารหัส/ชื่อโรค K00–K14..." value="${esc(state.icdSearch)}" />
+                <select class="mhs-dent-select mhs-w-flex" data-action="pick-icd">
                   ${icdFiltered.map((i) => `<option value="${esc(i.code)}" ${i.code === state.pickerIcdCode ? 'selected' : ''}>${esc(i.code)} — ${esc(i.name)}</option>`).join('')}
                 </select>
                 <button type="button" class="mhs-dent-btn primary" data-action="add-icd">+ เพิ่มรหัสวินิจฉัย</button>
@@ -519,21 +588,21 @@ export function mountDentalTab(container, options = {}) {
                   </thead>
                   <tbody>
                     ${state.opdDiags.length === 0
-                      ? `<tr><td colspan="5" style="text-align:center;color:#64748b;padding:12px">ยังไม่มีรหัสวินิจฉัยโรค OPD</td></tr>`
+                      ? `<tr class="mhs-dent-empty"><td colspan="5" style="text-align:center;color:#64748b;padding:12px">ยังไม่มีรหัสวินิจฉัยโรค OPD</td></tr>`
                       : state.opdDiags.map((dx, xi) => `
                         <tr>
-                          <td><strong>${esc(dx.code)}</strong> — ${esc(dx.name)}</td>
-                          <td>
-                            <select class="mhs-dent-select" data-action="edit-dx" data-xidx="${xi}" data-field="diagType">
+                          <td class="mhs-span-2" data-label="รหัสวินิจฉัยโรค"><strong>${esc(dx.code)}</strong> — ${esc(dx.name)}</td>
+                          <td data-label="ลำดับความสำคัญ">
+                            <select class="mhs-dent-select mhs-w-full" data-action="edit-dx" data-xidx="${xi}" data-field="diagType">
                               <option value="01" ${dx.diagType === '01' ? 'selected' : ''}>01 หลัก</option>
                               <option value="02" ${dx.diagType === '02' ? 'selected' : ''}>02 ร่วม</option>
                               <option value="04" ${dx.diagType === '04' ? 'selected' : ''}>04 แทรก</option>
                               <option value="05" ${dx.diagType === '05' ? 'selected' : ''}>05 อื่นๆ</option>
                             </select>
                           </td>
-                          <td style="text-align:center"><input type="checkbox" data-action="edit-dx" data-xidx="${xi}" data-field="continuous" ${dx.continuous ? 'checked' : ''} /></td>
-                          <td><input class="mhs-dent-input" type="date" value="${esc(dx.nextDate)}" data-action="edit-dx" data-xidx="${xi}" data-field="nextDate" /></td>
-                          <td><button type="button" class="mhs-dent-btn danger" style="padding:3px 7px" data-action="del-dx" data-xidx="${xi}">✕</button></td>
+                          <td data-label="วันนัดครั้งต่อไป"><input class="mhs-dent-input mhs-w-full" type="date" value="${esc(dx.nextDate)}" data-action="edit-dx" data-xidx="${xi}" data-field="nextDate" /></td>
+                          <td data-label="ป่วยต่อเนื่อง" data-inline="1"><input type="checkbox" data-action="edit-dx" data-xidx="${xi}" data-field="continuous" ${dx.continuous ? 'checked' : ''} /></td>
+                          <td data-label="จัดการ" data-inline="1"><button type="button" class="mhs-dent-btn danger" style="padding:5px 10px" data-action="del-dx" data-xidx="${xi}">ลบ</button></td>
                         </tr>`).join('')}
                   </tbody>
                 </table>
@@ -599,7 +668,7 @@ export function mountDentalTab(container, options = {}) {
         notifyChange(); render();
       }
     } else if (act === 'select-item') {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.closest('button')) return;
       state.activeItemIndex = Number(el.dataset.idx);
       const it = state.items[state.activeItemIndex];
       selectedSet.clear();
@@ -616,7 +685,7 @@ export function mountDentalTab(container, options = {}) {
         notifyChange(); render();
       }
     } else if (act === 'select-detail') {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.closest('button')) return;
       state.activeDetailIndex = Number(el.dataset.didx);
       render();
     } else if (act === 'del-detail') {
