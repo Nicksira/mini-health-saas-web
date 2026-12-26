@@ -1,3 +1,4 @@
+import { mountDentalTab, createInitialDentalState, DENTAL_ICD10_REGEX, DEFAULT_DENTAL_PROCEDURES, DEFAULT_DENTAL_ICD10 } from './dentalChartModule.js';
 import './styles/full-original.css';
 import {
   AppState, DEFAULT_CLOUD_URL, DOSE_PRESETS,
@@ -523,7 +524,7 @@ function renderStaffWorkspace() {
     '      <div class="ios-segmented" style="min-width:270px;">',
     '        <button type="button" class="ios-seg-btn ' + (AppState.staffTab === 'visit' ? 'active' : '') + '" data-stab="visit">ตรวจรักษา</button>',
     '        <button type="button" class="ios-seg-btn ' + (AppState.staffTab === 'history' ? 'active' : '') + '" data-stab="history">ประวัติ</button>',
-    '        <button type="button" class="ios-seg-btn ' + (AppState.staffTab === 'screening' ? 'active' : '') + '" data-stab="screening">คัดกรอง &amp; AI</button>',
+    '        <button type="button" class="ios-seg-btn ' + (AppState.staffTab === 'screening' ? 'active' : '') + '" data-stab="screening">คัดกรอง &amp; AI</button><button type="button" class="ios-seg-btn ' + (AppState.staffTab === 'dental' ? 'active' : '') + '" data-stab="dental">🦷 ทันตกรรม</button>',
     '      </div>',
     '      <div style="display:flex;align-items:center;gap:4px;position:relative;">',
     '        <button type="button" class="ios-nav-btn" data-act="open-bt"><i class="fa-brands fa-bluetooth-b"></i></button>',
@@ -542,7 +543,7 @@ function renderStaffWorkspace() {
       '        <p style="color:#64748b;margin-bottom:20px;">หรือสอดบัตรประชาชน / กดค้นหาเลข 13 หลัก เพื่อเริ่มบันทึกการตรวจลง JHCIS</p>',
       '        <div style="display:flex;justify-content:center;gap:10px;"><button type="button" class="ios-save-btn" data-act="open-manual-cid"><i class="fa-solid fa-magnifying-glass"></i> ค้นหาเลข 13 หลัก</button><button type="button" class="ios-pill blue" data-act="read-card"><i class="fa-solid fa-id-card"></i> อ่านบัตรประชาชน</button></div>',
       '      </div>'
-    ].join('') : [
+    ].join('') : AppState.staffTab === 'dental' ? '<div id="mhsDentalTabHost" style="margin-top:4px;"></div>' : [
       '      <div class="ios-canvas">',
       '        <div class="ios-patient-header">',
       '          <div style="display:flex;align-items:center;gap:14px;">',
@@ -854,6 +855,7 @@ function render() {
   const dashEl = document.querySelector('.dashboard-scroll');
   if (dashEl && prevDashScroll > 0) dashEl.scrollTop = prevDashScroll;
 
+  try { __mountStaffDentalTabIfVisible(); } catch (err) { console.error("[DentalTab]", err); }
   const sc = document.getElementById('staffScroll');
   if (sc) {
     if (prevStaffScroll > 0) sc.scrollTop = prevStaffScroll;
@@ -2916,3 +2918,163 @@ document.addEventListener('click', async (e) => {
   if (act === 'cancel-recall-edit') { st.editingRecallKey = null; render(); return; }
 });
 // === [END TARGET 35+ VILLAGE & HBPM RECALL ADMIN MODULE] ===
+
+
+// === [AUTO-PATCH] STAFF DENTAL TAB ===
+function __getDentalStoreForCurrentPatient() {
+  if (!AppState.dentalByKey) AppState.dentalByKey = {};
+  const cid = (AppState.patient && AppState.patient.cid) || 'none';
+  const vn = AppState.activeVisitNo || 'new';
+  const key = cid + '__' + vn;
+  if (!AppState.dentalByKey[key]) {
+    AppState.dentalByKey[key] = createInitialDentalState((AppState.user && AppState.user.name) || '');
+  }
+  return AppState.dentalByKey[key];
+}
+
+async function __preloadDentalCatalog() {
+  if (AppState.__dentalCatalogLoading || AppState.__dentalCatalogReady) return;
+  AppState.__dentalCatalogLoading = true;
+  try {
+    const procMap = new Map(DEFAULT_DENTAL_PROCEDURES.map((p) => [p.code, p]));
+    for (const q of ['', 'ฟัน', '23']) {
+      try {
+        const r = await jhcisFetch('/jhcis-api/search-drug?q=' + encodeURIComponent(q) + '&category=dental');
+        const rows = (r.ok && r.data && r.data.data) || [];
+        rows.forEach((d) => {
+          if (!d.drugcode) return;
+          procMap.set(String(d.drugcode), {
+            code: String(d.drugcode),
+            name: d.drugname || String(d.drugcode),
+            price: Number(d.realprice || 0),
+            costprice: Number(d.costprice || 0),
+            fullMouth: /scaling|ขูด.*หินปูน|prophylaxis|ฟลูออไรด์/i.test(String(d.drugname || '')),
+          });
+        });
+      } catch (_) {}
+    }
+    AppState.__dentalProcedures = Array.from(procMap.values());
+
+    const icdMap = new Map(DEFAULT_DENTAL_ICD10.map((i) => [i.code, i]));
+    for (const prefix of ['K0', 'K1']) {
+      try {
+        const r = await jhcisFetch('/jhcis-api/search-icd10?q=' + encodeURIComponent(prefix));
+        const rows = (r.ok && r.data && r.data.data) || [];
+        rows.forEach((d) => {
+          const c = String(d.diseasecode || '').trim().toUpperCase();
+          if (DENTAL_ICD10_REGEX.test(c)) {
+            icdMap.set(c, { code: c, name: d.diseasenamethai || d.diseasename || c });
+          }
+        });
+      } catch (_) {}
+    }
+    AppState.__dentalIcd10 = Array.from(icdMap.values()).sort((a, b) => a.code.localeCompare(b.code));
+    AppState.__dentalCatalogReady = true;
+  } finally {
+    AppState.__dentalCatalogLoading = false;
+    if (AppState.view === 'staff' && AppState.staffTab === 'dental') {
+      __mountStaffDentalTabIfVisible();
+    }
+  }
+}
+
+function __syncDentalPayloadToVisit(payload) {
+  if (!payload) return;
+  const nonDentalDrugs = (AppState.drugList || []).filter((d) => !d.__fromDental);
+  const dentalDrugs = (payload.items || []).map((it) => {
+    const teethText = (it.details || [])
+      .map((d) => (d.tooth === 'U1+L1' ? 'U1+L1 ทั้งปาก' : ('ซี่ ' + d.tooth + (d.surface && d.surface !== 'ทั้งซี่' ? '(' + d.surface + ')' : ''))) + (d.diagCode ? '[' + d.diagCode + ']' : ''))
+      .join(', ');
+    return {
+      drugcode: it.code,
+      drugname: it.name,
+      unit: Math.max(1, Number(it.qty) || 1),
+      realprice: Number(it.price) || 0,
+      costprice: Number(it.costprice) || 0,
+      dose: [teethText, it.dentist ? 'ทพ.: ' + it.dentist : ''].filter(Boolean).join(' · ') || 'บริการทันตกรรม',
+      recorder: (AppState.user && AppState.user.name) || '',
+      __fromDental: true,
+      dentalDetails: it.details || [],
+    };
+  });
+  AppState.drugList = nonDentalDrugs.concat(dentalDrugs);
+
+  const nonDentalDiags = (AppState.icd10List || []).filter((d) => !d.__fromDental);
+  const existingCodes = new Set(nonDentalDiags.map((d) => String(d.diagcode || '').toUpperCase()));
+  const dentalDiags = [];
+  const pushDiag = (code, name, dxtype, conti, appointDate) => {
+    const c = String(code || '').trim().toUpperCase();
+    if (!DENTAL_ICD10_REGEX.test(c) || existingCodes.has(c)) return;
+    existingCodes.add(c);
+    dentalDiags.push({
+      diagcode: c,
+      diseasename: name || c,
+      dxtype: dxtype || (nonDentalDiags.length === 0 && dentalDiags.length === 0 ? '01' : '02'),
+      conti: conti ? '1' : '0',
+      appointDate: appointDate || '',
+      __fromDental: true,
+    });
+  };
+  (payload.opdDiags || []).forEach((dx) => pushDiag(dx.code, dx.name, dx.diagType, dx.continuous, dx.nextDate));
+  (payload.items || []).forEach((it) => {
+    (it.details || []).forEach((d) => {
+      if (d.diagCode) {
+        const found = (AppState.__dentalIcd10 || DEFAULT_DENTAL_ICD10).find((x) => x.code === d.diagCode);
+        pushDiag(d.diagCode, found ? found.name : d.diagCode, '02', false, '');
+      }
+    });
+  });
+  AppState.icd10List = nonDentalDiags.concat(dentalDiags);
+
+  if ((!AppState.customSymptoms || !AppState.customSymptoms.trim()) && (payload.items || []).length > 0) {
+    AppState.customSymptoms = 'รับบริการทันตกรรม: ' + payload.items.map((x) => x.name).join(', ');
+  }
+}
+
+function __mountStaffDentalTabIfVisible() {
+  if (AppState.view !== 'staff' || AppState.staffTab !== 'dental' || !AppState.patient) return;
+  const host = document.getElementById('mhsDentalTabHost');
+  if (!host) return;
+  __preloadDentalCatalog();
+
+  const p = AppState.patient;
+  const dentalState = __getDentalStoreForCurrentPatient();
+  mountDentalTab(host, {
+    visitNo: AppState.activeVisitNo || '',
+    patientLabel: ((p.fname || '') + ' ' + (p.lname || '')).trim() || p.cid,
+    defaultDentist: (AppState.user && AppState.user.name) || '',
+    externalState: dentalState,
+    procedures: AppState.__dentalProcedures || DEFAULT_DENTAL_PROCEDURES,
+    icd10List: AppState.__dentalIcd10 || DEFAULT_DENTAL_ICD10,
+    onSearchProc: async (q) => {
+      try {
+        const r = await jhcisFetch('/jhcis-api/search-drug?q=' + encodeURIComponent(q) + '&category=dental');
+        return ((r.ok && r.data && r.data.data) || []).map((d) => ({
+          code: String(d.drugcode),
+          name: d.drugname || String(d.drugcode),
+          price: Number(d.realprice || 0),
+          costprice: Number(d.costprice || 0),
+          fullMouth: /scaling|ขูด.*หินปูน|prophylaxis/i.test(String(d.drugname || '')),
+        }));
+      } catch (_) { return []; }
+    },
+    onSearchIcd: async (q) => {
+      try {
+        const r = await jhcisFetch('/jhcis-api/search-icd10?q=' + encodeURIComponent(q));
+        return ((r.ok && r.data && r.data.data) || []).map((d) => ({
+          code: String(d.diseasecode || '').trim().toUpperCase(),
+          name: d.diseasenamethai || d.diseasename || '',
+        }));
+      } catch (_) { return []; }
+    },
+    onChange: (payload) => {
+      __syncDentalPayloadToVisit(payload);
+    },
+    onSave: async (payload) => {
+      __syncDentalPayloadToVisit(payload);
+      const saveBtn = document.querySelector('[data-act="staff-save"]');
+      if (saveBtn && !saveBtn.disabled) saveBtn.click();
+    },
+  });
+}
+// === [END STAFF DENTAL TAB] ===
