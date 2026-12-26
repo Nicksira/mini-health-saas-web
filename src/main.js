@@ -15,7 +15,7 @@ function resetPatientState() {
   AppState.childDev = { nlevel: '3', nlevel2: '3', nlevel3: '4', growdevelop: '1' };
   AppState.sugarFasting = ''; AppState.smokeStatus = ''; AppState.smokeAmount = '1B509'; AppState.smokeWake = ''; AppState.smokeAdvice = '';
   AppState.alcoholStatus = ''; AppState.alcoholAdvice = ''; AppState.customSymptoms = ''; AppState.customSymptomsco = ''; AppState.diagNote = '';
-  AppState.timeService = '1'; AppState.foodAllergy = ''; AppState.drugAllergies = []; AppState.icd10List = []; AppState.drugList = [];
+  AppState.timeService = '1'; AppState.foodAllergy = ''; AppState.drugAllergies = []; AppState.icd10List = []; AppState.drugList = []; AppState.visitDrugDental = []; AppState.dentalCheck = null;
   AppState.icdSearch = ''; AppState.icdResults = []; AppState.drugSearch = ''; AppState.drugResults = []; AppState.aiResponse = ''; AppState.patientHistory = [];
 }
 
@@ -224,7 +224,7 @@ async function executeSaveToJHCIS() {
     ageMonths: p.age_months, headCircum: parseFloat(AppState.vitals.headCircum) || 0,
     nlevel: AppState.childDev.nlevel, nlevel2: AppState.childDev.nlevel2, nlevel3: AppState.childDev.nlevel3, growdevelop: AppState.childDev.growdevelop,
     diagNote: isStaff ? AppState.diagNote.trim() : '', timeService: isStaff ? AppState.timeService : '1',
-    icd10List: isStaff ? AppState.icd10List : [], drugList: isStaff ? AppState.drugList : [],
+    icd10List: isStaff ? AppState.icd10List : [], visitDrugDental: AppState.visitDrugDental || [], dentalCheck: (AppState.dentalCheck && AppState.dentalCheck.enabled) ? AppState.dentalCheck : null, drugList: isStaff ? AppState.drugList : [],
     smokeStatus: AppState.smokeStatus, alcoholStatus: AppState.alcoholStatus,
     smokeAmount: AppState.smokeAmount, smokeWake: AppState.smokeWake, smokeAdvice: AppState.smokeAdvice, alcoholAdvice: AppState.alcoholAdvice,
     sugarFastingStatus: AppState.sugarFasting, breastCancerScreening: Boolean(isFemale && ageY >= 30 && ageY <= 70),
@@ -2998,6 +2998,8 @@ function __syncDentalPayloadToVisit(payload) {
     };
   });
   AppState.drugList = nonDentalDrugs.concat(dentalDrugs);
+  AppState.visitDrugDental = payload.visitDrugDental || [];
+  AppState.dentalCheck = payload.dentalCheck || null;
 
   const nonDentalDiags = (AppState.icd10List || []).filter((d) => !d.__fromDental);
   const existingCodes = new Set(nonDentalDiags.map((d) => String(d.diagcode || '').toUpperCase()));
