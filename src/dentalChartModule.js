@@ -498,9 +498,8 @@ export function mountDentalTab(container, options = {}) {
             <div class="mhs-dent-head">
               <div>
                 <div class="mhs-dent-title">บันทึกรายการบริการทันตกรรม</div>
-                <div class="mhs-dent-sub">ผู้รับบริการ: <strong>${esc(options.patientLabel || '-')}</strong> · ซิงค์เข้าใบตรวจอัตโนมัติ</div>
+                <div class="mhs-dent-sub">ผู้รับบริการ: <strong>${esc(options.patientLabel || '-')}</strong> · กดปุ่ม "บันทึก" ด้านบนเพื่อส่งเข้า JHCIS</div>
               </div>
-              <button type="button" class="mhs-dent-btn success" data-action="save-all">💾 บันทึกเข้า JHCIS</button>
             </div>
 
             <div class="mhs-dent-row">
@@ -607,10 +606,6 @@ export function mountDentalTab(container, options = {}) {
                   </tbody>
                 </table>
               </div>
-            </div>
-
-            <div class="mhs-dent-log">
-              ${state.logs.slice(-6).map((l) => `<div class="${l.type === 'err' ? 'mhs-dent-log-err' : 'mhs-dent-log-ok'}">[${l.ts}] ${esc(l.text)}</div>`).join('')}
             </div>
           </div>
         </div>
